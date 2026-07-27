@@ -1,0 +1,34 @@
+# Build
+bin/
+obj/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# Rider
+.idea/
+
+# Logs
+logs/
+*.log
+
+# Environment
+.env
+.env.*
+
+# Publish
+publish/
+
+# Test Results
+TestResults/
+
+# NuGet
+packages/
+
+# Local settings
+appsettings.Local.json
+appsettings.Development.json
+
+*.tmp

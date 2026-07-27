@@ -1,0 +1,65 @@
+﻿namespace DataPdAI.Gateway.Configuration;
+
+
+public class ApiKeyOptions
+{
+
+    public const string SectionName =
+        "ApiKey";
+
+
+
+    public bool Enabled { get; set; } = true;
+
+
+
+    public List<ApiClient> Clients { get; set; }
+        = new();
+
+}
+
+
+
+
+
+
+public class ApiClient
+{
+
+    public string Key { get; set; }
+        = string.Empty;
+
+
+
+    public string ClientName { get; set; }
+        = string.Empty;
+
+
+
+    public bool Active { get; set; }
+        = true;
+
+
+
+
+    public List<string> AllowedModels { get; set; }
+        = new();
+
+
+
+
+    public long MonthlyLimit { get; set; }
+        = long.MaxValue;
+
+
+
+
+    public int RequestsPerMinute { get; set; }
+        = 60;
+
+
+
+    public int MaxConcurrentRequests { get; set; }
+        = 5;
+
+}
