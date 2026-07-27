@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 ش# DataPdAI Gateway
+=======
+# DataPdAI Gateway
+>>>>>>> ead7144 (docs: update gateway README)
 
 Production-grade AI inference gateway built with **ASP.NET Core 8**.
 
@@ -156,4 +160,8 @@ DataPdAI.Gateway
 
 **Aysa Hajipour**
 
+<<<<<<< HEAD
 Backend Developer | AI Infrastructure Engineer
+=======
+Backend Developer | AI Infrastructure Engineer
+>>>>>>> ead7144 (docs: update gateway README)
