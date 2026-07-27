@@ -1,5 +1,5 @@
 <<<<<<< HEAD
-ش# DataPdAI Gateway
+# DataPdAI Gateway
 =======
 # DataPdAI Gateway
 >>>>>>> ead7144 (docs: update gateway README)
@@ -162,6 +162,3 @@ DataPdAI.Gateway
 
 <<<<<<< HEAD
 Backend Developer | AI Infrastructure Engineer
-=======
-Backend Developer | AI Infrastructure Engineer
->>>>>>> ead7144 (docs: update gateway README)
