@@ -11,7 +11,6 @@ namespace DataPdAI.Gateway.Services;
 
 public class GatewayService : IGatewayService
 {
-
     private readonly ILoadBalancer _loadBalancer;
 
     private readonly IRequestBuilder _requestBuilder;
@@ -40,7 +39,7 @@ public class GatewayService : IGatewayService
     private readonly IRetryPolicy _retryPolicy;
 
 
-    private readonly IUsageStore _usageStore;
+    private readonly IUsageQueue _usageQueue;
 
     private readonly IUsageParser _usageParser;
 
@@ -49,8 +48,6 @@ public class GatewayService : IGatewayService
 
 
     private readonly GatewayMetricsCollector _gatewayMetrics;
-
-
 
 
 
@@ -65,7 +62,7 @@ public class GatewayService : IGatewayService
         IModelRouter modelRouter,
         IModelParser modelParser,
         IRequestQueue requestQueue,
-        IUsageStore usageStore,
+        IUsageQueue usageQueue,
         IUsageParser usageParser,
         IResponseCapture responseCapture,
         GatewayMetricsCollector gatewayMetrics,
@@ -97,7 +94,7 @@ public class GatewayService : IGatewayService
         _requestQueue = requestQueue;
 
 
-        _usageStore = usageStore;
+        _usageQueue = usageQueue;
 
         _usageParser = usageParser;
 
@@ -115,19 +112,13 @@ public class GatewayService : IGatewayService
 
 
 
-
-
-
     public async Task<HttpResponseMessage> ForwardAsync(
         HttpContext context,
         CancellationToken cancellationToken = default)
     {
 
-
         var model =
             await _modelParser.GetModelAsync(context);
-
-
 
 
 
@@ -140,15 +131,10 @@ public class GatewayService : IGatewayService
 
 
 
-
-
-
         if (nodes.Count == 0)
         {
             throw new NoHealthyNodeException();
         }
-
-
 
 
 
@@ -159,15 +145,9 @@ public class GatewayService : IGatewayService
 
 
 
-
-
-
         _metrics.RecordRequest();
 
         _gatewayMetrics.RequestStarted();
-
-
-
 
 
 
@@ -178,70 +158,48 @@ public class GatewayService : IGatewayService
 
 
 
-
-
-
             foreach (var node in nodes)
             {
 
-
                 if (!_circuitBreaker.CanExecute(node))
                 {
-
                     _logger.LogWarning(
                         "Circuit breaker open for node {Node}",
                         node.Name);
 
-
                     continue;
-
                 }
-
-
 
 
 
                 executedNode = true;
 
 
-
-
                 var stopwatch =
                     Stopwatch.StartNew();
 
 
-
                 HttpRequestMessage? request = null;
 
-
                 bool activeRequest = false;
-
-
 
 
 
                 try
                 {
 
-
                     _nodeManager.IncrementActiveRequests(
                         node.Name);
 
 
-
                     _metrics.IncrementActiveRequests();
-
 
 
                     activeRequest = true;
 
 
 
-
-
-
                     context.Request.EnableBuffering();
-
 
 
                     if (context.Request.Body.CanSeek)
@@ -251,18 +209,11 @@ public class GatewayService : IGatewayService
 
 
 
-
-
-
                     request =
                         await _requestBuilder.BuildAsync(
                             context,
-                            node.Url,
+                            node.BaseUrl,
                             cancellationToken);
-
-
-
-
 
 
 
@@ -273,67 +224,35 @@ public class GatewayService : IGatewayService
 
 
 
-
-
-
-
                     if (!response.IsSuccessStatusCode)
                     {
 
-
-                        _logger.LogWarning(
-                            "Node {Node} returned {StatusCode}",
-                            node.Name,
-                            response.StatusCode);
-
-
-
-
                         _nodeManager.ReportFailure(
                             node.Name);
-
 
 
                         _circuitBreaker.RecordFailure(
                             node);
 
 
-
                         _metrics.RecordFailure(
                             node.Name);
-
 
 
                         _gatewayMetrics.RequestFailed();
 
 
 
-
-
                         if (_retryPolicy.ShouldRetry(
                             response.StatusCode))
                         {
-
                             response.Dispose();
-
                             continue;
-
                         }
 
 
-
-
-
-                        stopwatch.Stop();
-
-
                         return response;
-
                     }
-
-
-
-
 
 
 
@@ -346,17 +265,9 @@ public class GatewayService : IGatewayService
 
 
 
-
-
-
-
                     var usage =
                         _usageParser.Parse(
                             captured.Body);
-
-
-
-
 
 
 
@@ -366,29 +277,13 @@ public class GatewayService : IGatewayService
 
 
 
-
-
-
-
-
                     var latencyMs =
                         stopwatch.Elapsed.TotalMilliseconds;
 
 
 
-                    var latencySeconds =
-                        stopwatch.Elapsed.TotalSeconds;
-
-
-
-
-
-
-
-
                     _nodeManager.ReportSuccess(
                         node.Name);
-
 
 
                     _nodeManager.UpdateLatency(
@@ -397,13 +292,8 @@ public class GatewayService : IGatewayService
 
 
 
-
-
                     _circuitBreaker.RecordSuccess(
                         node);
-
-
-
 
 
 
@@ -413,81 +303,73 @@ public class GatewayService : IGatewayService
 
 
 
-
-
-
-
                     _gatewayMetrics.RequestSucceeded(
-                        latencySeconds,
+                        stopwatch.Elapsed.TotalSeconds,
                         model ?? string.Empty,
                         node.Name);
 
 
 
 
+                    try
+                    {
+
+                        _usageQueue.Enqueue(
+                            new UsageRecord
+                            {
+
+                                ApiKey =
+                                    context.Items.TryGetValue(
+                                        "ApiKey",
+                                        out var key)
+
+                                    ? key?.ToString() ?? string.Empty
+
+                                    : string.Empty,
 
 
+                                Model =
+                                    model ?? string.Empty,
 
 
-                    await _usageStore.AddAsync(
-                        new UsageRecord
-                        {
-
-                            ApiKey =
-                                context.Items.TryGetValue(
-                                    "ApiKey",
-                                    out var key)
-
-                                ? key?.ToString() ?? string.Empty
-
-                                : string.Empty,
+                                Endpoint =
+                                    context.Request.Path.Value
+                                    ?? string.Empty,
 
 
-
-                            Model =
-                                model ?? string.Empty,
-
+                                PromptTokens =
+                                    usage.PromptTokens,
 
 
-                            Endpoint =
-                                context.Request.Path.Value
-                                ?? string.Empty,
+                                CompletionTokens =
+                                    usage.CompletionTokens,
 
 
-
-                            PromptTokens =
-                                usage.PromptTokens,
-
+                                TotalTokens =
+                                    usage.TotalTokens,
 
 
-                            CompletionTokens =
-                                usage.CompletionTokens,
+                                LatencyMs =
+                                    latencyMs,
 
 
-
-                            TotalTokens =
-                                usage.TotalTokens,
-
+                                StatusCode =
+                                    (int)captured.Response.StatusCode,
 
 
-                            LatencyMs =
-                                latencyMs,
+                                Node =
+                                    node.Name
+                            });
 
+                    }
+                    catch (Exception ex)
+                    {
 
+                        _logger.LogWarning(
+                            ex,
+                            "Usage enqueue failed.");
 
-                            StatusCode =
-                                (int)captured.Response.StatusCode,
-
-
-
-                            Node =
-                                node.Name
-
-                        },
-                        cancellationToken);
-
-
-
+                    }
 
 
 
@@ -502,32 +384,21 @@ public class GatewayService : IGatewayService
 
 
 
-
-
-
-
-
                     return captured.Response;
 
-
-
                 }
+
 
                 catch (Exception ex)
                 {
 
-
                     stopwatch.Stop();
-
-
 
 
                     _logger.LogError(
                         ex,
                         "Node {Node} failed",
                         node.Name);
-
-
 
 
 
@@ -550,14 +421,10 @@ public class GatewayService : IGatewayService
 
 
 
-
-
-
                     if (!_retryPolicy.ShouldRetry(ex))
                     {
                         throw;
                     }
-
 
                 }
 
@@ -570,29 +437,20 @@ public class GatewayService : IGatewayService
 
 
 
-
                     if (activeRequest)
                     {
 
-
                         _nodeManager.DecrementActiveRequests(
                             node.Name);
-
 
 
                         _metrics.DecrementActiveRequests();
 
                     }
 
-
                 }
 
-
             }
-
-
-
-
 
 
 
@@ -601,10 +459,6 @@ public class GatewayService : IGatewayService
                 throw new CircuitOpenException(
                     "All nodes blocked by circuit breaker.");
             }
-
-
-
-
 
 
 
@@ -619,12 +473,9 @@ public class GatewayService : IGatewayService
 
             _gatewayMetrics.RequestFinished();
 
-
             _requestQueue.Exit();
 
         }
 
     }
-
-
 }

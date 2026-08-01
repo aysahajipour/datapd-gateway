@@ -6,10 +6,9 @@ public sealed class UsageRecordEntity
 
     public DateTime Timestamp { get; set; }
 
-    public Guid ApiKeyId { get; set; }
+    public Guid? ApiKeyId { get; set; }
 
-    public ApiKeyEntity ApiKey { get; set; }
-        = null!;
+    public ApiKeyEntity? ApiKey { get; set; }
 
 
     public string Model { get; set; } = string.Empty;

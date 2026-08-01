@@ -46,11 +46,11 @@ public sealed class ModelRegistry : IModelRegistry
                 _logger.LogInformation(
                     "Querying node '{Node}' -> {Url}",
                     node.Name,
-                    node.Url);
+                    node.BaseUrl);
 
                 using var response =
                     await client.GetAsync(
-                        $"{node.Url}/v1/models",
+                        $"{node.BaseUrl}/v1/models",
                         cancellationToken);
 
                 _logger.LogInformation(

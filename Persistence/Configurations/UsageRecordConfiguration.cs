@@ -37,7 +37,7 @@ public sealed class UsageRecordConfiguration
         builder.HasOne(x => x.ApiKey)
             .WithMany(x => x.UsageRecords)
             .HasForeignKey(x => x.ApiKeyId)
-            .OnDelete(DeleteBehavior.Cascade);
+            .OnDelete(DeleteBehavior.SetNull);
 
 
 

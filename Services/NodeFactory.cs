@@ -12,13 +12,23 @@ public class NodeFactory : INodeFactory
         {
             Name = options.Name,
 
-            Url = options.Url,
+            BaseUrl = options.Url,
 
             Weight = options.Weight,
 
+            Priority = options.Priority,
+
             CurrentModel = options.Model,
 
-            IsHealthy = false,
+
+            IsHealthy = true,
+
+
+            MaxConcurrentRequests =
+                options.MaxConcurrentRequests <= 0
+                ? 10
+                : options.MaxConcurrentRequests,
+
 
             QueueLength = 0,
 

@@ -1,4 +1,5 @@
-﻿using DataPdAI.Gateway.Interfaces;
+﻿using DataPdAI.Gateway.Contracts.Admin;
+using DataPdAI.Gateway.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DataPdAI.Gateway.Controllers;
@@ -7,16 +8,38 @@ namespace DataPdAI.Gateway.Controllers;
 [Route("admin")]
 public sealed class AdminController : ControllerBase
 {
-    private readonly IAdminService _adminService;
+    private readonly IApiKeyService _apiKeyService;
 
-    public AdminController(IAdminService adminService)
+    public AdminController(
+        IApiKeyService apiKeyService)
     {
-        _adminService = adminService;
+        _apiKeyService = apiKeyService;
     }
 
-    [HttpGet("nodes")]
-    public IActionResult GetNodes()
+    [HttpPost("apikeys")]
+    public async Task<IActionResult> CreateApiKey(
+        [FromBody] CreateApiKeyRequest request,
+        CancellationToken cancellationToken)
     {
-        return Ok(_adminService.GetNodes());
+        if (request.UserId == Guid.Empty)
+        {
+            return BadRequest("UserId is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Name))
+        {
+            return BadRequest("Name is required.");
+        }
+
+        var apiKey =
+            await _apiKeyService.CreateAsync(
+                request.UserId,
+                request.Name,
+                cancellationToken);
+
+        return Ok(new
+        {
+            apiKey
+        });
     }
 }

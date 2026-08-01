@@ -27,8 +27,13 @@ TestResults/
 # NuGet
 packages/
 
-# Local settings
-appsettings.Local.json
+# Local configuration
 appsettings.Development.json
+appsettings.Local.json
+appsettings.*.local.json
+
+# Environment variables
+.env
+.env.*
 
 *.tmp

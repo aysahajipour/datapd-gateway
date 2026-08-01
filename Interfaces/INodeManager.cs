@@ -6,6 +6,8 @@ public interface INodeManager
 {
     IReadOnlyList<GpuNode> Nodes { get; }
 
+    Task LoadNodesFromDatabaseAsync();
+
     IReadOnlyList<GpuNode> GetAllNodes();
 
     IReadOnlyList<GpuNode> GetHealthyNodes();
@@ -14,29 +16,19 @@ public interface INodeManager
 
     bool IsAvailable(GpuNode node);
 
-
     void UpdateHealth(
         string nodeName,
         bool isHealthy,
         double latency,
         DateTime checkedAt);
 
+    void ReportSuccess(string nodeName);
 
-    void ReportSuccess(
-        string nodeName);
+    void ReportFailure(string nodeName);
 
+    void IncrementActiveRequests(string nodeName);
 
-    void ReportFailure(
-        string nodeName);
-
-
-    void IncrementActiveRequests(
-        string nodeName);
-
-
-    void DecrementActiveRequests(
-        string nodeName);
-
+    void DecrementActiveRequests(string nodeName);
 
     void UpdateLatency(
         string nodeName,

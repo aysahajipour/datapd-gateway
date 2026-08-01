@@ -37,7 +37,7 @@ public sealed class NodeClient : INodeClient
 
 
         var url =
-            $"{node.Url}/v1/models";
+            $"{node.BaseUrl}/v1/models";
 
 
 

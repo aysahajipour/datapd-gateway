@@ -28,5 +28,7 @@ public sealed class UserConfiguration
 
         builder.HasIndex(x => x.Email)
             .IsUnique();
+
+        builder.HasIndex(x => x.IsActive);
     }
 }

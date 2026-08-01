@@ -1,4 +1,5 @@
-﻿using DataPdAI.Gateway.Persistence.Entities;
+﻿using DataPdAI.Gateway.Persistence.Configurations;
+using DataPdAI.Gateway.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 
 
@@ -27,6 +28,9 @@ public sealed class GatewayDbContext : DbContext
     public DbSet<ModelEntity> Models
     => Set<ModelEntity>();
 
+    public DbSet<GpuNodeEntity> GpuNodes
+    => Set<GpuNodeEntity>();
+
     protected override void OnModelCreating(
         ModelBuilder modelBuilder)
     {
@@ -35,5 +39,16 @@ public sealed class GatewayDbContext : DbContext
 
         modelBuilder.ApplyConfigurationsFromAssembly(
             typeof(GatewayDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new UserConfiguration());
+
+        modelBuilder.ApplyConfiguration(new ApiKeyConfiguration());
+
+        modelBuilder.ApplyConfiguration(new UsageRecordConfiguration());
+
+        modelBuilder.ApplyConfiguration(new GpuNodeConfiguration());
+
+        modelBuilder.ApplyConfiguration(new ModelConfiguration());
+
+        modelBuilder.ApplyConfiguration(new ProviderConfiguration());
     }
 }

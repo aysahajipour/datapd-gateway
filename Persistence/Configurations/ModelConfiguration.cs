@@ -7,8 +7,7 @@ namespace DataPdAI.Gateway.Persistence.Configurations;
 public sealed class ModelConfiguration
     : IEntityTypeConfiguration<ModelEntity>
 {
-    public void Configure(
-        EntityTypeBuilder<ModelEntity> builder)
+    public void Configure(EntityTypeBuilder<ModelEntity> builder)
     {
         builder.ToTable("Models");
 
@@ -34,7 +33,16 @@ public sealed class ModelConfiguration
         builder.Property(x => x.IsActive)
             .IsRequired();
 
-        builder.HasIndex(x => x.Name)
-            .IsUnique();
+        builder.HasIndex(x => x.Name);
+
+        builder.HasOne(x => x.GpuNode)
+            .WithMany(x => x.Models)
+            .HasForeignKey(x => x.GpuNodeId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasOne(x => x.ProviderEntity)
+            .WithMany(x => x.Models)
+            .HasForeignKey(x => x.ProviderId)
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }

@@ -16,5 +16,19 @@ public sealed class ModelEntity
 
     public bool IsActive { get; set; } = true;
 
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; }
+        = DateTime.UtcNow;
+
+    // --------------------------
+    // Relation
+    // --------------------------
+    public Guid ProviderId { get; set; }
+
+    public ProviderEntity ProviderEntity { get; set; }
+        = null!;
+
+    public Guid GpuNodeId { get; set; }
+
+    public GpuNodeEntity GpuNode { get; set; }
+        = null!;
 }

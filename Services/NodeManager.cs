@@ -11,6 +11,7 @@ public class NodeManager : INodeManager
     private readonly ConcurrentDictionary<string, GpuNode> _nodes =
         new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly IServiceScopeFactory _scopeFactory;
 
 
     public IReadOnlyList<GpuNode> Nodes =>
@@ -18,22 +19,73 @@ public class NodeManager : INodeManager
 
 
 
-
     public NodeManager(
         IOptions<ClusterOptions> clusterOptions,
-        INodeFactory nodeFactory)
+        INodeFactory nodeFactory,
+        IServiceScopeFactory scopeFactory)
     {
+        _scopeFactory = scopeFactory;
+
+        Console.WriteLine(
+            $"Cluster nodes from config: {clusterOptions.Value.Nodes.Count}");
 
         foreach (var node in clusterOptions.Value.Nodes)
         {
-            var gpuNode =
-                nodeFactory.Create(node);
+            var gpuNode = nodeFactory.Create(node);
 
-
-            // مهم:
-            // تا اولین health check نیامده
-            // Node را سالم فرض می‌کنیم
             gpuNode.IsHealthy = true;
+
+            _nodes.TryAdd(
+                gpuNode.Name,
+                gpuNode);
+
+
+            Console.WriteLine(
+                $"Node loaded => {gpuNode.Name} | {gpuNode.BaseUrl}");
+        }
+        Console.WriteLine(
+            $"Loaded Nodes Count: {_nodes.Count}");
+
+        foreach (var n in _nodes.Values)
+        {
+            Console.WriteLine(
+                $"NODE: {n.Name} URL:{n.BaseUrl} MODEL:{n.CurrentModel}");
+        }
+    }
+
+
+
+
+    public async Task LoadNodesFromDatabaseAsync()
+    {
+        using var scope = _scopeFactory.CreateScope();
+
+        var repository =
+            scope.ServiceProvider
+                .GetRequiredService<IGpuNodeRepository>();
+
+
+        var entities =
+            await repository.GetAllAsync();
+
+
+
+        _nodes.Clear();
+
+
+        foreach (var entity in entities)
+        {
+            var gpuNode = new GpuNode
+            {
+                Name = entity.Name,
+                BaseUrl = entity.BaseUrl,
+                Priority = entity.Priority,
+                Weight = entity.Weight,
+                CurrentLoad = entity.CurrentLoad,
+                MaxConcurrentRequests = entity.MaxConcurrentRequests,
+                IsHealthy = entity.IsHealthy,
+                LastHealthCheck = entity.LastHeartbeat
+            };
 
 
             _nodes.TryAdd(
@@ -57,6 +109,18 @@ public class NodeManager : INodeManager
 
     public IReadOnlyList<GpuNode> GetHealthyNodes()
     {
+        foreach (var node in _nodes.Values)
+        {
+            Console.WriteLine(
+                $"NODE CHECK => Name:{node.Name}, " +
+                $"Healthy:{node.IsHealthy}, " +
+                $"Circuit:{node.CircuitState}, " +
+                $"Active:{node.ActiveRequests}, " +
+                $"Max:{node.MaxConcurrentRequests}"
+            );
+        }
+
+
         return _nodes.Values
             .Where(IsAvailable)
             .ToList();
@@ -66,8 +130,7 @@ public class NodeManager : INodeManager
 
 
 
-    public GpuNode? GetNode(
-        string name)
+    public GpuNode? GetNode(string name)
     {
         _nodes.TryGetValue(
             name,
@@ -80,11 +143,12 @@ public class NodeManager : INodeManager
 
 
 
-    public bool IsAvailable(
-        GpuNode node)
+    public bool IsAvailable(GpuNode node)
     {
-        return node.IsHealthy &&
-               node.CircuitState != CircuitState.Open;
+        return node.IsHealthy
+            && node.CircuitState != CircuitState.Open
+            && node.MaxConcurrentRequests > 0
+            && node.ActiveRequests < node.MaxConcurrentRequests;
     }
 
 
@@ -97,20 +161,14 @@ public class NodeManager : INodeManager
         double latency,
         DateTime checkedAt)
     {
-
-        if (!_nodes.TryGetValue(
-            nodeName,
-            out var node))
+        if (!_nodes.TryGetValue(nodeName, out var node))
             return;
-
 
 
         lock (node)
         {
             node.IsHealthy = isHealthy;
-
             node.AverageLatency = latency;
-
             node.LastHealthCheck = checkedAt;
         }
     }
@@ -119,21 +177,15 @@ public class NodeManager : INodeManager
 
 
 
-    public void ReportSuccess(
-        string nodeName)
+    public void ReportSuccess(string nodeName)
     {
-
-        if (!_nodes.TryGetValue(
-            nodeName,
-            out var node))
+        if (!_nodes.TryGetValue(nodeName, out var node))
             return;
-
 
 
         lock (node)
         {
             node.ConsecutiveFailures = 0;
-
             node.ConsecutiveSuccesses++;
         }
     }
@@ -142,21 +194,15 @@ public class NodeManager : INodeManager
 
 
 
-    public void ReportFailure(
-        string nodeName)
+    public void ReportFailure(string nodeName)
     {
-
-        if (!_nodes.TryGetValue(
-            nodeName,
-            out var node))
+        if (!_nodes.TryGetValue(nodeName, out var node))
             return;
-
 
 
         lock (node)
         {
             node.ConsecutiveFailures++;
-
             node.ConsecutiveSuccesses = 0;
         }
     }
@@ -165,24 +211,20 @@ public class NodeManager : INodeManager
 
 
 
-    public void IncrementActiveRequests(
-        string nodeName)
+    public void IncrementActiveRequests(string nodeName)
     {
-        var node = GetNode(nodeName);
-
-        node?.IncrementActiveRequests();
+        GetNode(nodeName)
+            ?.IncrementActiveRequests();
     }
 
 
 
 
 
-    public void DecrementActiveRequests(
-        string nodeName)
+    public void DecrementActiveRequests(string nodeName)
     {
-        var node = GetNode(nodeName);
-
-        node?.DecrementActiveRequests();
+        GetNode(nodeName)
+            ?.DecrementActiveRequests();
     }
 
 
@@ -193,12 +235,8 @@ public class NodeManager : INodeManager
         string nodeName,
         double latency)
     {
-
-        if (!_nodes.TryGetValue(
-            nodeName,
-            out var node))
+        if (!_nodes.TryGetValue(nodeName, out var node))
             return;
-
 
 
         lock (node)

@@ -8,12 +8,15 @@ namespace DataPdAI.Gateway.Persistence.Repositories;
 public sealed class UsageRepository : IUsageStore
 {
     private readonly GatewayDbContext _context;
+    private readonly ILogger<UsageRepository> _logger;
 
 
     public UsageRepository(
-        GatewayDbContext context)
+        GatewayDbContext context,
+        ILogger<UsageRepository> logger)
     {
         _context = context;
+        _logger = logger;
     }
 
 
@@ -23,18 +26,25 @@ public sealed class UsageRepository : IUsageStore
         CancellationToken cancellationToken = default)
     {
 
-        var apiKey =
-            await _context.ApiKeys
-                .FirstOrDefaultAsync(
-                    x => x.KeyHash == record.ApiKey,
-                    cancellationToken);
+        ApiKeyEntity? apiKey = null;
 
 
-
-        if (apiKey is null)
+        if (!string.IsNullOrWhiteSpace(record.ApiKey))
         {
-            throw new InvalidOperationException(
-                "API Key not found");
+            apiKey =
+                await _context.ApiKeys
+                    .FirstOrDefaultAsync(
+                        x => x.KeyHash == record.ApiKey,
+                        cancellationToken);
+        }
+
+
+
+        if (apiKey == null)
+        {
+            _logger.LogWarning(
+                "API Key not found. Saving usage without relation. KeyPrefix={Prefix}",
+                GetKeyPrefix(record.ApiKey));
         }
 
 
@@ -43,10 +53,13 @@ public sealed class UsageRepository : IUsageStore
         {
             Id = Guid.NewGuid(),
 
-            Timestamp = record.Timestamp,
+            Timestamp =
+                record.Timestamp == default
+                    ? DateTime.UtcNow
+                    : record.Timestamp,
 
 
-            ApiKeyId = apiKey.Id,
+            ApiKeyId = apiKey?.Id,
 
 
             Model = record.Model,
@@ -68,8 +81,7 @@ public sealed class UsageRepository : IUsageStore
 
 
 
-        await _context
-            .UsageRecords
+        await _context.UsageRecords
             .AddAsync(
                 entity,
                 cancellationToken);
@@ -85,13 +97,13 @@ public sealed class UsageRepository : IUsageStore
 
 
 
+
     public async Task<IReadOnlyList<UsageRecord>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
+
         return await _context
             .UsageRecords
-
-            .Include(x => x.ApiKey)
 
             .OrderByDescending(
                 x => x.Timestamp)
@@ -113,13 +125,14 @@ public sealed class UsageRepository : IUsageStore
         string apiKey,
         CancellationToken cancellationToken = default)
     {
+
         return await _context
             .UsageRecords
 
-            .Include(x => x.ApiKey)
-
             .Where(
-                x => x.ApiKey.KeyHash == apiKey)
+                x =>
+                    x.ApiKey != null &&
+                    x.ApiKey.KeyHash == apiKey)
 
             .OrderByDescending(
                 x => x.Timestamp)
@@ -140,8 +153,10 @@ public sealed class UsageRepository : IUsageStore
     public async Task ClearAsync(
         CancellationToken cancellationToken = default)
     {
+
         await _context
             .UsageRecords
+
             .ExecuteDeleteAsync(
                 cancellationToken);
     }
@@ -156,12 +171,15 @@ public sealed class UsageRepository : IUsageStore
     private static UsageRecord Map(
         UsageRecordEntity entity)
     {
+
         return new UsageRecord
         {
             Timestamp = entity.Timestamp,
 
 
-            ApiKey = entity.ApiKey.KeyHash,
+            ApiKey =
+                entity.ApiKey?.KeyHash
+                ?? string.Empty,
 
 
             Model = entity.Model,
@@ -187,5 +205,24 @@ public sealed class UsageRepository : IUsageStore
 
             Node = entity.Node
         };
+    }
+
+
+
+
+
+
+    private static string GetKeyPrefix(
+        string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+            return "EMPTY";
+
+
+        if (key.Length <= 8)
+            return key;
+
+
+        return key[..8] + "...";
     }
 }

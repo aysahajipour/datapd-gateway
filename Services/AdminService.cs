@@ -23,7 +23,7 @@ public sealed class AdminService : IAdminService
             .Select(node => new NodeStatusDto
             {
                 Name = node.Name,
-                Url = node.Url,
+                Url = node.BaseUrl,
                 Healthy = node.IsHealthy,
                 ActiveRequests = node.ActiveRequests,
                 AverageLatency = node.AverageLatency,

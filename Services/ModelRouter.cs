@@ -5,11 +5,14 @@ using Microsoft.Extensions.Options;
 
 namespace DataPdAI.Gateway.Services;
 
-public class ModelRouter : IModelRouter
+
+public sealed class ModelRouter : IModelRouter
 {
 
     private readonly INodeManager _nodeManager;
+
     private readonly ModelRoutingOptions _options;
+
     private readonly ILogger<ModelRouter> _logger;
 
 
@@ -26,9 +29,13 @@ public class ModelRouter : IModelRouter
 
 
 
+
+
+
     public IReadOnlyList<GpuNode> GetCandidateNodes(
         string model)
     {
+
 
         if (string.IsNullOrWhiteSpace(model))
         {
@@ -40,48 +47,46 @@ public class ModelRouter : IModelRouter
 
 
 
-        //--------------------------------------------------
-        // Resolve Model Alias
-        //--------------------------------------------------
+
+
+
+        // Resolve model aliases
 
         if (_options.Aliases != null &&
             _options.Aliases.TryGetValue(
                 model,
-                out var aliasModel))
+                out var alias))
         {
-            _logger.LogDebug(
-                "Model alias resolved {Old} => {New}",
+
+            _logger.LogInformation(
+                "Model alias resolved {Original} => {Alias}",
                 model,
-                aliasModel);
+                alias);
 
-            model = aliasModel;
+
+            model = alias;
         }
 
 
 
 
-        //--------------------------------------------------
-        // Get Healthy Nodes
-        //--------------------------------------------------
 
-        var nodes =
+
+
+        var healthyNodes =
             _nodeManager
-            .GetHealthyNodes()
-            .ToList();
+                .GetHealthyNodes();
 
-        foreach (var node in nodes)
-        {
-            _logger.LogDebug(
-                "NODE => Name:{Name}, Model:{Model}, Healthy:{Healthy}",
-                node.Name,
-                node.CurrentModel,
-                node.IsHealthy);
-        }
 
-        if (nodes.Count == 0)
+
+
+        if (healthyNodes.Count == 0)
         {
+
             _logger.LogWarning(
-                "No healthy GPU nodes available.");
+                "No healthy nodes available for model {Model}",
+                model);
+
 
             return Array.Empty<GpuNode>();
         }
@@ -90,40 +95,42 @@ public class ModelRouter : IModelRouter
 
 
 
-        //--------------------------------------------------
-        // Match Requested Model
-        //--------------------------------------------------
+
+
+
+        foreach (var node in healthyNodes)
+        {
+            _logger.LogInformation(
+                "Checking node {Node}. CurrentModel={CurrentModel}",
+                node.Name,
+                node.CurrentModel ?? "none");
+        }
+
+
+
+
+
+
+
 
         var matchedNodes =
-            nodes
+            healthyNodes
             .Where(node =>
             {
 
-                var nodeModel =
-                    node.CurrentModel;
-
-
-
-                var match =
-                    string.Equals(
-                        nodeModel,
-                        model,
-                        StringComparison.OrdinalIgnoreCase);
-
-
-
-                if (!match)
+                // Node has no model restriction
+                if (string.IsNullOrWhiteSpace(
+                    node.CurrentModel))
                 {
-                    _logger.LogDebug(
-                        "Node {Node} skipped. LoadedModel={LoadedModel}, Requested={RequestedModel}",
-                        node.Name,
-                        nodeModel,
-                        model);
+                    return true;
                 }
 
 
 
-                return match;
+                return string.Equals(
+                    node.CurrentModel,
+                    model,
+                    StringComparison.OrdinalIgnoreCase);
 
             })
             .ToList();
@@ -133,17 +140,19 @@ public class ModelRouter : IModelRouter
 
 
 
-        //--------------------------------------------------
-        // Single Node Fallback
-        //--------------------------------------------------
+
+
 
         if (matchedNodes.Count == 0)
         {
+
             _logger.LogWarning(
-                "Requested model {Model} not found.",
+                "No node supports requested model {Model}",
                 model);
 
+
             return Array.Empty<GpuNode>();
+
         }
 
 
@@ -151,13 +160,17 @@ public class ModelRouter : IModelRouter
 
 
 
-        _logger.LogDebug(
+
+
+        _logger.LogInformation(
             "Model {Model} routed to {Count} nodes",
             model,
             matchedNodes.Count);
 
 
 
+
         return matchedNodes;
     }
+
 }
