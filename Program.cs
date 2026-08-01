@@ -7,6 +7,7 @@ using DataPdAI.Gateway.Services;
 using DataPdAI.Gateway.Streaming;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
+using DataPdAI.Gateway.Middleware;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -199,6 +200,8 @@ if (app.Environment.IsDevelopment())
 app.UseSerilogRequestLogging();
 
 app.UseCors();
+
+app.UseMiddleware<ApiKeyAuthenticationMiddleware>();
 
 // API Key Authentication
 app.UseMiddleware<DataPdAI.Gateway.Middleware.ApiKeyAuthenticationMiddleware>();
