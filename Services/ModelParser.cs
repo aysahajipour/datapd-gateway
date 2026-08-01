@@ -41,7 +41,9 @@ public class ModelParser : IModelParser
             var body =
                 await reader.ReadToEndAsync();
 
-
+            _logger.LogInformation(
+                "RAW REQUEST BODY => {Body}",
+                body);
 
             if (context.Request.Body.CanSeek)
             {
