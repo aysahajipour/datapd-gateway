@@ -8,12 +8,15 @@ namespace DataPdAI.Gateway.Controllers;
 public class LoadBalancerController : ControllerBase
 {
     private readonly ILoadBalancer _loadBalancer;
+    private readonly INodeManager _nodeManager;
 
 
     public LoadBalancerController(
-        ILoadBalancer loadBalancer)
+        ILoadBalancer loadBalancer,
+        INodeManager nodeManager)
     {
         _loadBalancer = loadBalancer;
+        _nodeManager = nodeManager;
     }
 
 
@@ -21,9 +24,34 @@ public class LoadBalancerController : ControllerBase
     [HttpGet("nodes")]
     public IActionResult GetNodes()
     {
-        var nodes = _loadBalancer
-            .GetCandidateNodes();
+        var nodes =
+            _nodeManager.GetHealthyNodes();
 
         return Ok(nodes);
+    }
+
+
+
+    [HttpGet("select")]
+    public IActionResult SelectNode()
+    {
+        var nodes =
+            _nodeManager.GetHealthyNodes();
+
+
+        var selected =
+            _loadBalancer.SelectNode(nodes);
+
+
+        if (selected == null)
+        {
+            return NotFound(new
+            {
+                message = "No available GPU node"
+            });
+        }
+
+
+        return Ok(selected);
     }
 }

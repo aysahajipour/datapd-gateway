@@ -7,41 +7,30 @@ public class LeastBusyLoadBalancer : ILoadBalancer
 {
     private readonly INodeManager _nodeManager;
 
+
     public LeastBusyLoadBalancer(
         INodeManager nodeManager)
     {
         _nodeManager = nodeManager;
     }
 
-    public IReadOnlyList<GpuNode> GetCandidateNodes()
+
+    public GpuNode? SelectNode(
+        IReadOnlyList<GpuNode> nodes)
     {
-        //----------------------------------------------------
-        // Healthy Nodes
-        //----------------------------------------------------
-
-        var healthyNodes =
-            _nodeManager.GetHealthyNodes();
-
-        if (healthyNodes.Count == 0)
+        if (nodes.Count == 0)
         {
-            return Array.Empty<GpuNode>();
+            return null;
         }
 
-        //----------------------------------------------------
-        // Weighted Score
-        //
-        // Lower Score = Better Node
-        //----------------------------------------------------
 
-        return healthyNodes
+        return nodes
             .OrderBy(node => CalculateScore(node))
             .ThenBy(node => node.AverageLatency)
-            .ToList();
+            .FirstOrDefault();
     }
 
-    //----------------------------------------------------
-    // Score Calculation
-    //----------------------------------------------------
+
 
     private static double CalculateScore(
         GpuNode node)
@@ -49,8 +38,10 @@ public class LeastBusyLoadBalancer : ILoadBalancer
         var weight =
             Math.Max(1, node.Weight);
 
+
         return
             ((double)node.ActiveRequests / weight)
-            + (node.QueueLength * 0.5);
+            +
+            (node.QueueLength * 0.5);
     }
 }

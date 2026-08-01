@@ -122,12 +122,33 @@ public class GatewayService : IGatewayService
 
 
 
-        IReadOnlyList<GpuNode> nodes =
-            string.IsNullOrWhiteSpace(model)
+        IReadOnlyList<GpuNode> candidateNodes =
+            _modelRouter.GetCandidateNodes(
+                model ?? string.Empty);
 
-            ? _loadBalancer.GetCandidateNodes()
 
-            : _modelRouter.GetCandidateNodes(model);
+                if (candidateNodes.Count == 0)
+                {
+                    throw new NoHealthyNodeException();
+                }
+
+
+                var selectedNode =
+                    _loadBalancer.SelectNode(
+                        candidateNodes);
+
+
+                if (selectedNode == null)
+                {
+                    throw new NoHealthyNodeException();
+                }
+
+
+                IReadOnlyList<GpuNode> nodes =
+                    new[]
+                    {
+                selectedNode
+                    };
 
 
 
@@ -271,9 +292,12 @@ public class GatewayService : IGatewayService
 
 
 
-                    _gatewayMetrics.RecordTokens(
-                        usage.PromptTokens,
-                        usage.CompletionTokens);
+                    if (usage.TotalTokens > 0)
+                    {
+                        _gatewayMetrics.RecordTokens(
+                            usage.PromptTokens,
+                            usage.CompletionTokens);
+                    }
 
 
 

@@ -2,32 +2,28 @@
 using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Models;
 
+
 namespace DataPdAI.Gateway.Services;
+
 
 public sealed class OpenAIUsageParser : IUsageParser
 {
-    private readonly ILogger<OpenAIUsageParser> _logger;
-
-
-    public OpenAIUsageParser(
-        ILogger<OpenAIUsageParser> logger)
-    {
-        _logger = logger;
-    }
-
 
 
     public UsageTokenInfo Parse(
         string responseBody)
     {
+
         try
         {
-            using var document =
+
+            using var json =
                 JsonDocument.Parse(responseBody);
 
 
 
-            if (!document.RootElement.TryGetProperty(
+            if (!json.RootElement
+                .TryGetProperty(
                     "usage",
                     out var usage))
             {
@@ -38,14 +34,16 @@ public sealed class OpenAIUsageParser : IUsageParser
 
             return new UsageTokenInfo
             {
+
                 PromptTokens =
                     usage.TryGetProperty(
                         "prompt_tokens",
                         out var prompt)
 
-                        ? prompt.GetInt32()
+                    ? prompt.GetInt32()
 
-                        : 0,
+                    : 0,
+
 
 
                 CompletionTokens =
@@ -53,9 +51,10 @@ public sealed class OpenAIUsageParser : IUsageParser
                         "completion_tokens",
                         out var completion)
 
-                        ? completion.GetInt32()
+                    ? completion.GetInt32()
 
-                        : 0,
+                    : 0,
+
 
 
                 TotalTokens =
@@ -63,19 +62,20 @@ public sealed class OpenAIUsageParser : IUsageParser
                         "total_tokens",
                         out var total)
 
-                        ? total.GetInt32()
+                    ? total.GetInt32()
 
-                        : 0
+                    : 0
+
             };
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(
-                ex,
-                "Failed parsing OpenAI usage response");
 
+        }
+        catch
+        {
 
             return new UsageTokenInfo();
+
         }
+
     }
+
 }

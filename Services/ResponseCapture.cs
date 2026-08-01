@@ -2,8 +2,10 @@
 
 namespace DataPdAI.Gateway.Services;
 
+
 public sealed class ResponseCapture : IResponseCapture
 {
+
     public async Task<(HttpResponseMessage Response, string Body)> CaptureAsync(
         HttpResponseMessage response,
         CancellationToken cancellationToken = default)
@@ -15,12 +17,17 @@ public sealed class ResponseCapture : IResponseCapture
 
 
 
+        var contentType =
+            response.Content.Headers.ContentType?.MediaType
+            ?? "application/json";
+
+
+
         var newContent =
             new StringContent(
                 body,
                 System.Text.Encoding.UTF8,
-                response.Content.Headers.ContentType?.MediaType
-                ?? "application/json");
+                contentType);
 
 
 
@@ -28,9 +35,12 @@ public sealed class ResponseCapture : IResponseCapture
 
 
 
-        return (
+        return
+        (
             response,
             body
         );
+
     }
+
 }
