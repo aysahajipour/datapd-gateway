@@ -2,80 +2,67 @@
 using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Models;
 
-
 namespace DataPdAI.Gateway.Services;
-
 
 public sealed class OpenAIUsageParser : IUsageParser
 {
-
-
-    public UsageTokenInfo Parse(
-        string responseBody)
+    public UsageTokenInfo Parse(string responseBody)
     {
+        if (string.IsNullOrWhiteSpace(responseBody))
+            return new UsageTokenInfo();
+
 
         try
         {
-
-            using var json =
-                JsonDocument.Parse(responseBody);
-
+            // Normal JSON response
+            using var json = JsonDocument.Parse(responseBody);
 
 
-            if (!json.RootElement
-                .TryGetProperty(
+            if (json.RootElement.TryGetProperty(
                     "usage",
                     out var usage))
             {
-                return new UsageTokenInfo();
+                return ExtractUsage(usage);
             }
 
 
-
-            return new UsageTokenInfo
-            {
-
-                PromptTokens =
-                    usage.TryGetProperty(
-                        "prompt_tokens",
-                        out var prompt)
-
-                    ? prompt.GetInt32()
-
-                    : 0,
-
-
-
-                CompletionTokens =
-                    usage.TryGetProperty(
-                        "completion_tokens",
-                        out var completion)
-
-                    ? completion.GetInt32()
-
-                    : 0,
-
-
-
-                TotalTokens =
-                    usage.TryGetProperty(
-                        "total_tokens",
-                        out var total)
-
-                    ? total.GetInt32()
-
-                    : 0
-
-            };
-
+            return new UsageTokenInfo();
         }
         catch
         {
-
             return new UsageTokenInfo();
-
         }
-
     }
 
+
+
+    private static UsageTokenInfo ExtractUsage(
+        JsonElement usage)
+    {
+        return new UsageTokenInfo
+        {
+            PromptTokens =
+                usage.TryGetProperty(
+                    "prompt_tokens",
+                    out var prompt)
+                ? prompt.GetInt32()
+                : 0,
+
+
+            CompletionTokens =
+                usage.TryGetProperty(
+                    "completion_tokens",
+                    out var completion)
+                ? completion.GetInt32()
+                : 0,
+
+
+            TotalTokens =
+                usage.TryGetProperty(
+                    "total_tokens",
+                    out var total)
+                ? total.GetInt32()
+                : 0
+        };
+    }
 }

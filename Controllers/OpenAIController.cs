@@ -1,5 +1,6 @@
 ﻿using DataPdAI.Gateway.Interfaces;
 using Microsoft.AspNetCore.Mvc;
+using System.Text;
 
 namespace DataPdAI.Gateway.Controllers;
 
@@ -21,6 +22,7 @@ public class OpenAIController : ControllerBase
         _streamProcessor = streamProcessor;
     }
 
+
     [HttpPost("chat/completions")]
     public async Task ChatCompletions(
         CancellationToken cancellationToken)
@@ -29,42 +31,88 @@ public class OpenAIController : ControllerBase
 
         try
         {
+            // ================================
+            // DEBUG RAW REQUEST BODY
+            // ================================
+
+            Request.EnableBuffering();
+
+            Request.Body.Position = 0;
+
+            using (var reader = new StreamReader(
+                Request.Body,
+                Encoding.UTF8,
+                leaveOpen: true))
+            {
+                var rawBody = await reader.ReadToEndAsync(
+                    cancellationToken);
+
+                _logger.LogInformation(
+                    "CONTROLLER RAW BODY => {Body}",
+                    rawBody);
+            }
+
+            Request.Body.Position = 0;
+
+
+            // ================================
+            // Forward to Gateway
+            // ================================
+
             upstream = await _gatewayService.ForwardAsync(
                 HttpContext,
                 cancellationToken);
 
-            Response.StatusCode = (int)upstream.StatusCode;
+
+            Response.StatusCode =
+                (int)upstream.StatusCode;
+
 
             CopyHeaders(upstream);
 
+
             var contentType =
                 upstream.Content.Headers.ContentType?.ToString();
+
 
             if (!string.IsNullOrWhiteSpace(contentType))
             {
                 Response.ContentType = contentType;
             }
 
+
             if (contentType != null &&
                 contentType.Contains(
                     "text/event-stream",
                     StringComparison.OrdinalIgnoreCase))
             {
-                Response.Headers.Append("Cache-Control", "no-cache");
-                Response.Headers.Append("X-Accel-Buffering", "no");
+                Response.Headers.Append(
+                    "Cache-Control",
+                    "no-cache");
+
+                Response.Headers.Append(
+                    "X-Accel-Buffering",
+                    "no");
             }
 
-            await Response.StartAsync(cancellationToken);
+
+            await Response.StartAsync(
+                cancellationToken);
+
 
             await using var upstreamStream =
-                await upstream.Content.ReadAsStreamAsync(cancellationToken);
+                await upstream.Content.ReadAsStreamAsync(
+                    cancellationToken);
+
 
             await _streamProcessor.ProcessAsync(
                 upstreamStream,
                 Response.Body,
                 cancellationToken);
 
-            await Response.Body.FlushAsync(cancellationToken);
+
+            await Response.Body.FlushAsync(
+                cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -73,11 +121,16 @@ public class OpenAIController : ControllerBase
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "OpenAI proxy failed");
+            _logger.LogError(
+                ex,
+                "OpenAI proxy failed");
+
 
             if (!Response.HasStarted)
             {
-                Response.StatusCode = StatusCodes.Status500InternalServerError;
+                Response.StatusCode =
+                    StatusCodes.Status500InternalServerError;
+
 
                 await Response.WriteAsJsonAsync(new
                 {
@@ -95,36 +148,74 @@ public class OpenAIController : ControllerBase
         }
     }
 
-    private void CopyHeaders(HttpResponseMessage response)
+
+
+    private void CopyHeaders(
+        HttpResponseMessage response)
     {
         foreach (var header in response.Headers)
         {
             if (IsHopByHop(header.Key))
                 continue;
 
-            Response.Headers.TryAdd(header.Key, header.Value.ToArray());
+
+            Response.Headers.TryAdd(
+                header.Key,
+                header.Value.ToArray());
         }
+
 
         foreach (var header in response.Content.Headers)
         {
             if (IsHopByHop(header.Key))
                 continue;
 
-            Response.Headers.TryAdd(header.Key, header.Value.ToArray());
+
+            Response.Headers.TryAdd(
+                header.Key,
+                header.Value.ToArray());
         }
 
-        Response.Headers.Remove("transfer-encoding");
+
+        Response.Headers.Remove(
+            "transfer-encoding");
     }
 
-    private static bool IsHopByHop(string header)
+
+
+    private static bool IsHopByHop(
+        string header)
     {
-        return header.Equals("Connection", StringComparison.OrdinalIgnoreCase)
-            || header.Equals("Keep-Alive", StringComparison.OrdinalIgnoreCase)
-            || header.Equals("Proxy-Authenticate", StringComparison.OrdinalIgnoreCase)
-            || header.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase)
-            || header.Equals("TE", StringComparison.OrdinalIgnoreCase)
-            || header.Equals("Trailer", StringComparison.OrdinalIgnoreCase)
-            || header.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase)
-            || header.Equals("Upgrade", StringComparison.OrdinalIgnoreCase);
+        return header.Equals(
+                "Connection",
+                StringComparison.OrdinalIgnoreCase)
+
+            || header.Equals(
+                "Keep-Alive",
+                StringComparison.OrdinalIgnoreCase)
+
+            || header.Equals(
+                "Proxy-Authenticate",
+                StringComparison.OrdinalIgnoreCase)
+
+            || header.Equals(
+                "Proxy-Authorization",
+                StringComparison.OrdinalIgnoreCase)
+
+            || header.Equals(
+                "TE",
+                StringComparison.OrdinalIgnoreCase)
+
+            || header.Equals(
+                "Trailer",
+                StringComparison.OrdinalIgnoreCase)
+
+            || header.Equals(
+                "Transfer-Encoding",
+                StringComparison.OrdinalIgnoreCase)
+
+            || header.Equals(
+                "Upgrade",
+                StringComparison.OrdinalIgnoreCase);
     }
 }

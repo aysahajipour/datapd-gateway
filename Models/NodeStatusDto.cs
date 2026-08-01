@@ -2,19 +2,32 @@
 
 public sealed class NodeStatusDto
 {
-    public string Name { get; init; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
 
-    public string Url { get; init; } = string.Empty;
 
-    public bool Healthy { get; init; }
+    public string BaseUrl { get; set; } = string.Empty;
 
-    public int ActiveRequests { get; init; }
 
-    public double AverageLatency { get; init; }
+    public bool IsHealthy { get; set; }
 
-    public string CircuitState { get; init; } = string.Empty;
 
-    public int ConsecutiveFailures { get; init; }
+    public string CircuitState { get; set; } = string.Empty;
 
-    public int ConsecutiveSuccesses { get; init; }
+
+    public int ActiveRequests { get; set; }
+
+
+    public int MaxConcurrentRequests { get; set; }
+
+
+    public double AverageLatencyMs { get; set; }
+
+
+    public int ConsecutiveFailures { get; set; }
+
+
+    public int ConsecutiveSuccesses { get; set; }
+
+
+    public DateTime LastHealthCheck { get; set; }
 }

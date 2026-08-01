@@ -1,0 +1,10 @@
+{
+  "model": "Qwen/Qwen2.5-3B-Instruct",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Explain artificial intelligence"
+    }
+  ],
+  "stream": true
+}

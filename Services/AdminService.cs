@@ -8,6 +8,7 @@ public sealed class AdminService : IAdminService
     private readonly INodeManager _nodeManager;
     private readonly IMetricsService _metricsService;
 
+
     public AdminService(
         INodeManager nodeManager,
         IMetricsService metricsService)
@@ -16,6 +17,8 @@ public sealed class AdminService : IAdminService
         _metricsService = metricsService;
     }
 
+
+
     public IReadOnlyList<NodeStatusDto> GetNodes()
     {
         return _nodeManager
@@ -23,26 +26,51 @@ public sealed class AdminService : IAdminService
             .Select(node => new NodeStatusDto
             {
                 Name = node.Name,
-                Url = node.BaseUrl,
-                Healthy = node.IsHealthy,
-                ActiveRequests = node.ActiveRequests,
-                AverageLatency = node.AverageLatency,
-                CircuitState = node.CircuitState.ToString(),
-                ConsecutiveFailures = node.ConsecutiveFailures,
-                ConsecutiveSuccesses = node.ConsecutiveSuccesses
+
+                BaseUrl = node.BaseUrl,
+
+                IsHealthy = node.IsHealthy,
+
+                CircuitState =
+                    node.CircuitState.ToString(),
+
+                ActiveRequests =
+                    node.ActiveRequests,
+
+                MaxConcurrentRequests =
+                    node.MaxConcurrentRequests,
+
+                AverageLatencyMs =
+                    node.AverageLatency,
+
+                ConsecutiveFailures =
+                    node.ConsecutiveFailures,
+
+                ConsecutiveSuccesses =
+                    node.ConsecutiveSuccesses,
+
+                LastHealthCheck =
+                    node.LastHealthCheck
             })
             .ToList();
     }
+
+
+
+
 
     public GatewayMetricsDto GetMetrics()
     {
         var metrics =
             _metricsService.GetMetrics();
 
+
         var total =
             metrics.TotalRequests;
 
+
         double successRate = 0;
+
 
         if (total > 0)
         {
@@ -52,19 +80,32 @@ public sealed class AdminService : IAdminService
                 * 100;
         }
 
+
+
         return new GatewayMetricsDto
         {
-            TotalRequests = metrics.TotalRequests,
+            TotalRequests =
+                metrics.TotalRequests,
 
-            SuccessfulRequests = metrics.SuccessfulRequests,
 
-            FailedRequests = metrics.FailedRequests,
+            SuccessfulRequests =
+                metrics.SuccessfulRequests,
 
-            ActiveRequests = metrics.ActiveRequests,
 
-            AverageLatencyMs = metrics.AverageLatencyMs,
+            FailedRequests =
+                metrics.FailedRequests,
 
-            SuccessRate = Math.Round(successRate, 2)
+
+            ActiveRequests =
+                metrics.ActiveRequests,
+
+
+            AverageLatencyMs =
+                metrics.AverageLatencyMs,
+
+
+            SuccessRate =
+                Math.Round(successRate, 2)
         };
     }
 }

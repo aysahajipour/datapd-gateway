@@ -97,6 +97,7 @@ builder.Services.AddSwaggerGen();
 
 
 
+
 // ==================================================
 // Database
 // ==================================================
@@ -111,9 +112,13 @@ builder.Services.AddDbContext<GatewayDbContext>(options =>
 
 
 
+
 // ==================================================
 // HttpClient
 // ==================================================
+
+builder.Services.AddHttpClient();
+
 
 builder.Services.AddHttpClient<IRequestProxy, RequestProxy>(
     client =>
@@ -121,6 +126,7 @@ builder.Services.AddHttpClient<IRequestProxy, RequestProxy>(
         client.Timeout =
             TimeSpan.FromMinutes(5);
     });
+
 
 
 
@@ -133,6 +139,15 @@ builder.Services.AddScoped<IGatewayService, GatewayService>();
 
 
 builder.Services.AddScoped<IUsageStore, UsageRepository>();
+
+
+builder.Services.AddScoped<
+    IUsageAnalyticsService,
+    UsageAnalyticsService>();
+
+builder.Services.AddScoped<
+    IAdminService,
+    AdminService>();
 
 
 builder.Services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
@@ -152,6 +167,7 @@ builder.Services.AddSingleton<IApiKeyStore, MemoryApiKeyStore>();
 
 
 
+
 // ==================================================
 // Node Management
 // ==================================================
@@ -161,6 +177,17 @@ builder.Services.AddSingleton<INodeFactory, NodeFactory>();
 
 builder.Services.AddSingleton<INodeManager, NodeManager>();
 
+builder.Services.AddSingleton<
+    INodeMonitoringService,
+    NodeMonitoringService>();
+
+// Health Check
+
+builder.Services.AddSingleton<
+    INodeHealthChecker,
+    NodeHealthChecker>();
+
+
 
 
 
@@ -168,7 +195,10 @@ builder.Services.AddSingleton<INodeManager, NodeManager>();
 // Load Balancing
 // ==================================================
 
-builder.Services.AddSingleton<ILoadBalancer, RoundRobinLoadBalancer>();
+builder.Services.AddSingleton<
+    ILoadBalancer,
+    RoundRobinLoadBalancer>();
+
 
 
 
@@ -177,10 +207,15 @@ builder.Services.AddSingleton<ILoadBalancer, RoundRobinLoadBalancer>();
 // Model Routing
 // ==================================================
 
-builder.Services.AddSingleton<IModelRouter, ModelRouter>();
+builder.Services.AddSingleton<
+    IModelRouter,
+    ModelRouter>();
 
 
-builder.Services.AddSingleton<IModelParser, ModelParser>();
+builder.Services.AddSingleton<
+    IModelParser,
+    ModelParser>();
+
 
 
 
@@ -189,13 +224,20 @@ builder.Services.AddSingleton<IModelParser, ModelParser>();
 // Request Pipeline
 // ==================================================
 
-builder.Services.AddSingleton<IRequestBuilder, RequestBuilder>();
+builder.Services.AddSingleton<
+    IRequestBuilder,
+    RequestBuilder>();
 
 
-builder.Services.AddSingleton<IResponseCapture, ResponseCapture>();
+builder.Services.AddSingleton<
+    IResponseCapture,
+    ResponseCapture>();
 
 
-builder.Services.AddSingleton<IStreamProcessor, SseStreamProcessor>();
+builder.Services.AddSingleton<
+    IStreamProcessor,
+    SseStreamProcessor>();
+
 
 
 
@@ -204,10 +246,15 @@ builder.Services.AddSingleton<IStreamProcessor, SseStreamProcessor>();
 // Reliability
 // ==================================================
 
-builder.Services.AddSingleton<IRetryPolicy, DefaultRetryPolicy>();
+builder.Services.AddSingleton<
+    IRetryPolicy,
+    DefaultRetryPolicy>();
 
 
-builder.Services.AddSingleton<ICircuitBreaker, CircuitBreakerService>();
+builder.Services.AddSingleton<
+    ICircuitBreaker,
+    CircuitBreakerService>();
+
 
 
 
@@ -216,10 +263,15 @@ builder.Services.AddSingleton<ICircuitBreaker, CircuitBreakerService>();
 // Queue
 // ==================================================
 
-builder.Services.AddSingleton<IRequestQueue, RequestQueueService>();
+builder.Services.AddSingleton<
+    IRequestQueue,
+    RequestQueueService>();
 
 
-builder.Services.AddSingleton<IUsageQueue, UsageQueue>();
+builder.Services.AddSingleton<
+    IUsageQueue,
+    UsageQueue>();
+
 
 
 
@@ -228,7 +280,10 @@ builder.Services.AddSingleton<IUsageQueue, UsageQueue>();
 // Usage
 // ==================================================
 
-builder.Services.AddSingleton<IUsageParser, OpenAIUsageParser>();
+builder.Services.AddSingleton<
+    IUsageParser,
+    OpenAIUsageParser>();
+
 
 
 
@@ -237,22 +292,33 @@ builder.Services.AddSingleton<IUsageParser, OpenAIUsageParser>();
 // Metrics
 // ==================================================
 
-builder.Services.AddSingleton<IMetricsService, MetricsService>();
+builder.Services.AddSingleton<
+    IMetricsService,
+    MetricsService>();
 
 
-builder.Services.AddSingleton<GatewayMetricsCollector>();
+builder.Services.AddSingleton<
+    GatewayMetricsCollector>();
 
 
-builder.Services.AddSingleton<StreamMetrics>();
+builder.Services.AddSingleton<
+    StreamMetrics>();
+
 
 
 
 
 // ==================================================
-// Background Worker
+// Background Workers
 // ==================================================
 
-builder.Services.AddHostedService<UsageBackgroundWorker>();
+builder.Services.AddHostedService<
+    UsageBackgroundWorker>();
+
+
+builder.Services.AddHostedService<
+    NodeHealthBackgroundWorker>();
+
 
 
 
@@ -264,8 +330,12 @@ builder.Services.AddHostedService<UsageBackgroundWorker>();
 var app = builder.Build();
 
 
+
 // Initialize custom metrics
-app.Services.GetRequiredService<GatewayMetricsCollector>();
+
+app.Services
+    .GetRequiredService<GatewayMetricsCollector>();
+
 
 
 
@@ -277,7 +347,6 @@ app.Services.GetRequiredService<GatewayMetricsCollector>();
 app.UseExceptionHandler();
 
 
-
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -286,44 +355,25 @@ if (app.Environment.IsDevelopment())
 }
 
 
-
 app.UseSerilogRequestLogging();
-
 
 
 app.UseCors();
 
 
-
-// API Key Authentication
-
 app.UseMiddleware<ApiKeyAuthenticationMiddleware>();
 
-
-
-// Metrics
 
 app.UseHttpMetrics();
 
 
-
-// Authorization
-
 app.UseAuthorization();
 
-
-
-
-// Controllers
 
 app.MapControllers();
 
 
-
-// Prometheus endpoint
-
 app.MapMetrics();
-
 
 
 app.Run();

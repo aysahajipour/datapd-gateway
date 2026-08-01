@@ -14,6 +14,7 @@ public sealed class ApiKeyAuthenticationMiddleware
 
     private readonly ILogger<ApiKeyAuthenticationMiddleware> _logger;
 
+
     public ApiKeyAuthenticationMiddleware(
         RequestDelegate next,
         IOptions<ApiKeyOptions> options,
@@ -28,19 +29,26 @@ public sealed class ApiKeyAuthenticationMiddleware
 
         _logger = logger;
 
+
         _logger.LogInformation(
             "API Key Authentication initialized. Enabled={Enabled}",
             _options.Enabled);
     }
 
+
+
+
     public async Task InvokeAsync(
         HttpContext context)
     {
+
         if (IsPublicEndpoint(context.Request.Path))
         {
             await _next(context);
             return;
         }
+
+
 
         if (!_options.Enabled)
         {
@@ -48,36 +56,54 @@ public sealed class ApiKeyAuthenticationMiddleware
             return;
         }
 
+
+
         string? apiKey = null;
 
-        // OpenAI Standard
+
+
+        // Authorization: Bearer xxx
         if (context.Request.Headers.TryGetValue(
                 "Authorization",
                 out var authorization))
         {
-            var value = authorization.FirstOrDefault();
+
+            var value =
+                authorization.FirstOrDefault();
+
 
             if (!string.IsNullOrWhiteSpace(value) &&
                 value.StartsWith(
                     "Bearer ",
                     StringComparison.OrdinalIgnoreCase))
             {
+
                 apiKey =
-                    value["Bearer ".Length..].Trim();
+                    value["Bearer ".Length..]
+                    .Trim();
+
             }
         }
 
-        // Backward Compatibility
+
+
+        // X-API-Key support
         if (string.IsNullOrWhiteSpace(apiKey) &&
             context.Request.Headers.TryGetValue(
                 "X-API-Key",
                 out var xApiKey))
         {
-            apiKey = xApiKey.FirstOrDefault();
+            apiKey =
+                xApiKey.FirstOrDefault();
         }
+
+
+
+
 
         if (string.IsNullOrWhiteSpace(apiKey))
         {
+
             await Unauthorized(
                 context,
                 "Missing API Key");
@@ -85,16 +111,24 @@ public sealed class ApiKeyAuthenticationMiddleware
             return;
         }
 
+
+
+
+
         var client =
             await _apiKeyStore.GetAsync(
                 apiKey,
                 context.RequestAborted);
 
+
+
         if (client == null)
         {
+
             _logger.LogWarning(
                 "Invalid API Key attempt {Key}",
                 MaskKey(apiKey));
+
 
             await Unauthorized(
                 context,
@@ -103,8 +137,13 @@ public sealed class ApiKeyAuthenticationMiddleware
             return;
         }
 
+
+
+
+
         if (!client.Enabled)
         {
+
             await Unauthorized(
                 context,
                 "API Key disabled");
@@ -112,35 +151,66 @@ public sealed class ApiKeyAuthenticationMiddleware
             return;
         }
 
-        context.Items["ApiClient"] = client;
 
-        context.Items["ApiKey"] = apiKey;
+
+
+
+        context.Items["ApiClient"] =
+            client;
+
+
+        context.Items["ApiKey"] =
+            apiKey;
+
+
 
         _logger.LogInformation(
             "Client authenticated {Client}",
             client.Name);
 
+
+
         await _next(context);
+
     }
+
+
+
+
+
 
     private static bool IsPublicEndpoint(
         PathString path)
     {
         return
             path.StartsWithSegments("/swagger")
-            || path.StartsWithSegments("/health")
-            || path.StartsWithSegments("/metrics");
+            ||
+            path.StartsWithSegments("/health")
+            ||
+            path.StartsWithSegments("/metrics")
+            ||
+            path.StartsWithSegments("/api/admin");
     }
+
+
+
+
+
+
 
     private static async Task Unauthorized(
         HttpContext context,
         string message)
     {
+
         context.Response.StatusCode =
             StatusCodes.Status401Unauthorized;
 
+
         context.Response.ContentType =
             "application/json";
+
+
 
         await context.Response.WriteAsJsonAsync(
             new
@@ -156,11 +226,19 @@ public sealed class ApiKeyAuthenticationMiddleware
             });
     }
 
+
+
+
+
+
+
     private static string MaskKey(
         string key)
     {
+
         if (key.Length < 10)
             return "***";
+
 
         return
             $"{key[..5]}****{key[^5..]}";
