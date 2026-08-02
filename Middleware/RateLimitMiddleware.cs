@@ -1,89 +1,91 @@
 ﻿using DataPdAI.Gateway.Interfaces;
-using Microsoft.AspNetCore.Http;
 
 namespace DataPdAI.Gateway.Middleware;
 
 public sealed class RateLimitMiddleware
 {
     private readonly RequestDelegate _next;
-    private readonly IRateLimiter _rateLimiter;
-    private readonly ILogger<RateLimitMiddleware> _logger;
+
 
     public RateLimitMiddleware(
-        RequestDelegate next,
-        IRateLimiter rateLimiter,
-        ILogger<RateLimitMiddleware> logger)
+        RequestDelegate next)
     {
         _next = next;
-        _rateLimiter = rateLimiter;
-        _logger = logger;
     }
 
-    public async Task InvokeAsync(HttpContext context)
+
+
+    public async Task InvokeAsync(
+        HttpContext context,
+        IRateLimiter rateLimiter)
     {
-        //----------------------------------------------------
-        // Public endpoints
-        //----------------------------------------------------
 
-        if (IsPublicEndpoint(context.Request.Path))
+        var apiKey =
+            context.Items.TryGetValue(
+                "ApiKey",
+                out var key)
+
+                ? key?.ToString() ?? "anonymous"
+
+                : "anonymous";
+
+
+
+        var result =
+            rateLimiter.CheckRequest(
+                apiKey);
+
+
+
+
+        context.Response.Headers.Append(
+            "X-RateLimit-Limit",
+            result.Limit.ToString());
+
+
+
+        context.Response.Headers.Append(
+            "X-RateLimit-Remaining",
+            result.Remaining.ToString());
+
+
+
+
+        if (!result.Allowed)
         {
-            await _next(context);
-            return;
-        }
 
-        //----------------------------------------------------
-        // Read API Key
-        //----------------------------------------------------
+            context.Response.Headers.Append(
+                "Retry-After",
+                result.RetryAfterSeconds.ToString());
 
-        if (!context.Request.Headers.TryGetValue(
-                "X-API-Key",
-                out var apiKeyHeader))
-        {
-            await _next(context);
-            return;
-        }
-
-        var apiKey = apiKeyHeader.ToString();
-
-        if (string.IsNullOrWhiteSpace(apiKey))
-        {
-            await _next(context);
-            return;
-        }
-
-        //----------------------------------------------------
-        // Rate Limit
-        //----------------------------------------------------
-
-        if (!_rateLimiter.AllowRequest(apiKey))
-        {
-            _logger.LogWarning(
-                "Rate limit exceeded. Client={Client} IP={IP}",
-                MaskKey(apiKey),
-                context.Connection.RemoteIpAddress);
 
             context.Response.StatusCode =
                 StatusCodes.Status429TooManyRequests;
 
-            context.Response.ContentType =
-                "application/json";
 
-            context.Response.Headers["Retry-After"] = "60";
 
             await context.Response.WriteAsJsonAsync(
                 new
                 {
                     error = new
                     {
-                        message = "Rate limit exceeded.",
-                        type = "rate_limit_error"
+                        message =
+                            "Rate limit exceeded.",
+
+                        type =
+                            "rate_limit_error",
+
+                        retry_after =
+                            result.RetryAfterSeconds
                     }
                 });
+
 
             return;
         }
 
-        var acquired = true;
+
+
 
         try
         {
@@ -91,27 +93,7 @@ public sealed class RateLimitMiddleware
         }
         finally
         {
-            if (acquired)
-            {
-                _rateLimiter.ReleaseRequest(apiKey);
-            }
+            rateLimiter.ReleaseRequest(apiKey);
         }
-    }
-
-    private static bool IsPublicEndpoint(
-        PathString path)
-    {
-        return
-            path.StartsWithSegments("/swagger") ||
-            path.StartsWithSegments("/metrics") ||
-            path.StartsWithSegments("/health");
-    }
-
-    private static string MaskKey(string key)
-    {
-        if (key.Length <= 8)
-            return "***";
-
-        return $"{key[..4]}****{key[^4..]}";
     }
 }

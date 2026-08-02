@@ -2,29 +2,27 @@
 
 namespace DataPdAI.Gateway.Services;
 
-
 public sealed class NodeHealthBackgroundWorker
     : BackgroundService
 {
 
     private readonly INodeManager _nodeManager;
 
-    private readonly INodeHealthChecker _checker;
+    private readonly IServiceScopeFactory _scopeFactory;
 
     private readonly ILogger<NodeHealthBackgroundWorker> _logger;
 
 
 
     public NodeHealthBackgroundWorker(
+        IServiceScopeFactory scopeFactory,
         INodeManager nodeManager,
-        INodeHealthChecker checker,
         ILogger<NodeHealthBackgroundWorker> logger)
     {
+        _scopeFactory = scopeFactory;
         _nodeManager = nodeManager;
-        _checker = checker;
         _logger = logger;
     }
-
 
 
 
@@ -36,27 +34,72 @@ public sealed class NodeHealthBackgroundWorker
             "Node Health Worker started");
 
 
+
         while (!stoppingToken.IsCancellationRequested)
         {
 
-            var nodes =
-                _nodeManager.GetAllNodes();
-
-
-
-            foreach (var node in nodes)
+            try
             {
-                await _checker.CheckAsync(
-                    node,
-                    stoppingToken);
+
+                var nodes =
+                    _nodeManager.GetAllNodes();
+
+
+
+                using var scope =
+                    _scopeFactory.CreateScope();
+
+
+
+                var healthService =
+                    scope.ServiceProvider
+                    .GetRequiredService<IHealthService>();
+
+
+
+                foreach (var node in nodes)
+                {
+
+                    await healthService.CheckNodeAsync(
+                        node,
+                        stoppingToken);
+
+                }
+
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+
+                _logger.LogError(
+                    ex,
+                    "Node health worker cycle failed");
+
             }
 
 
 
-            await Task.Delay(
-                TimeSpan.FromSeconds(10),
-                stoppingToken);
+            try
+            {
+
+                await Task.Delay(
+                    TimeSpan.FromSeconds(10),
+                    stoppingToken);
+
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+
         }
+
+
+        _logger.LogInformation(
+            "Node Health Worker stopped");
 
     }
 }

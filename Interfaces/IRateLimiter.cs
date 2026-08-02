@@ -1,8 +1,10 @@
-﻿namespace DataPdAI.Gateway.Interfaces;
+﻿using DataPdAI.Gateway.Models;
+
+namespace DataPdAI.Gateway.Interfaces;
 
 public interface IRateLimiter
 {
-    bool AllowRequest(string apiKey);
+    RateLimitResult CheckRequest(string apiKey);
 
     void ReleaseRequest(string apiKey);
 }

@@ -12,7 +12,7 @@ public class NodeFactory : INodeFactory
         {
             Name = options.Name,
 
-            BaseUrl = options.Url,
+            BaseUrl = options.BaseUrl,
 
             Weight = options.Weight,
 
@@ -20,23 +20,12 @@ public class NodeFactory : INodeFactory
 
             CurrentModel = options.Model,
 
-
             IsHealthy = true,
-
 
             MaxConcurrentRequests =
                 options.MaxConcurrentRequests <= 0
                 ? 10
-                : options.MaxConcurrentRequests,
-
-
-            QueueLength = 0,
-
-            GpuMemoryUsage = 0,
-
-            AverageLatency = 0,
-
-            CircuitState = CircuitState.Closed
+                : options.MaxConcurrentRequests
         };
     }
 }

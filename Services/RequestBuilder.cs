@@ -5,12 +5,9 @@ using DataPdAI.Gateway.Interfaces;
 
 namespace DataPdAI.Gateway.Services;
 
-
 public class RequestBuilder : IRequestBuilder
 {
-
     private readonly ILogger<RequestBuilder> _logger;
-
 
 
     private const string DataPdAISystemPrompt =
@@ -41,8 +38,6 @@ You are an internal AI assistant of DataPdAI Gateway.
 """;
 
 
-
-
     public RequestBuilder(
         ILogger<RequestBuilder> logger)
     {
@@ -51,16 +46,12 @@ You are an internal AI assistant of DataPdAI Gateway.
 
 
 
-
-
-
-
     public async Task<HttpRequestMessage> BuildAsync(
         HttpContext context,
         string targetUrl,
+        string modelOverride,
         CancellationToken cancellationToken = default)
     {
-
 
         var uri =
             new Uri(
@@ -79,23 +70,15 @@ You are an internal AI assistant of DataPdAI Gateway.
             HttpVersion.Version20;
 
 
-
         request.VersionPolicy =
             HttpVersionPolicy.RequestVersionOrLower;
 
 
 
-
-
-        //
-        // Copy Body
-        //
         if (context.Request.ContentLength > 0)
         {
 
-
             context.Request.EnableBuffering();
-
 
 
             if (context.Request.Body.CanSeek)
@@ -120,7 +103,6 @@ You are an internal AI assistant of DataPdAI Gateway.
 
 
 
-
             if (context.Request.Body.CanSeek)
             {
                 context.Request.Body.Position = 0;
@@ -128,24 +110,15 @@ You are an internal AI assistant of DataPdAI Gateway.
 
 
 
-
-
-            //
-            // Inject DataPdAI Context
-            //
-            if (
-                context.Request.Path
+            if (context.Request.Path
                 .StartsWithSegments(
                     "/v1/chat/completions"))
             {
-
                 body =
-                    InjectSystemPrompt(body);
-
+                    InjectSystemPrompt(
+                        body,
+                        modelOverride);
             }
-
-
-
 
 
 
@@ -161,15 +134,8 @@ You are an internal AI assistant of DataPdAI Gateway.
 
 
 
-
-
-
-        //
-        // Copy Headers
-        //
         foreach (var header in context.Request.Headers)
         {
-
 
             if (
                 header.Key.Equals(
@@ -201,12 +167,6 @@ You are an internal AI assistant of DataPdAI Gateway.
 
 
 
-
-
-
-        //
-        // Support OpenAI Streaming
-        //
         request.Headers.Accept.Clear();
 
 
@@ -219,15 +179,10 @@ You are an internal AI assistant of DataPdAI Gateway.
 
 
 
-
-
-
-
         _logger.LogInformation(
             "Proxy request created {Method} {Uri}",
             request.Method,
             request.RequestUri);
-
 
 
 
@@ -238,13 +193,9 @@ You are an internal AI assistant of DataPdAI Gateway.
 
 
 
-
-
-
-
-
-    private static string InjectSystemPrompt(
-        string json)
+    private string InjectSystemPrompt(
+        string json,
+        string modelOverride)
     {
         try
         {
@@ -268,13 +219,11 @@ You are an internal AI assistant of DataPdAI Gateway.
 
 
 
-
             var request =
                 JsonSerializer.Deserialize<
                     Dictionary<string, JsonElement>>(json)
                 ??
                 new();
-
 
 
 
@@ -284,8 +233,6 @@ You are an internal AI assistant of DataPdAI Gateway.
                         messagesElement.GetRawText())
                 ??
                 new();
-
-
 
 
 
@@ -302,15 +249,11 @@ You are an internal AI assistant of DataPdAI Gateway.
                             "content",
                             out var content)
                         &&
-                        content
-                        .GetString()
+                        content.GetString()
                         ?.Contains(
                             "DataPdAI Gateway",
                             StringComparison.OrdinalIgnoreCase)
-                        == true
-                );
-
-
+                        == true);
 
 
 
@@ -318,20 +261,20 @@ You are an internal AI assistant of DataPdAI Gateway.
             {
 
                 var systemMessage =
-                    new Dictionary<string, JsonElement>();
+                    new Dictionary<string, JsonElement>
+                    {
+                        ["role"] =
+                            JsonDocument.Parse(
+                                "\"system\"")
+                            .RootElement,
 
 
-                systemMessage["role"] =
-                    JsonDocument.Parse(
-                        "\"system\"")
-                    .RootElement;
-
-
-                systemMessage["content"] =
-                    JsonDocument.Parse(
-                        JsonSerializer.Serialize(
-                            DataPdAISystemPrompt))
-                    .RootElement;
+                        ["content"] =
+                            JsonDocument.Parse(
+                                JsonSerializer.Serialize(
+                                    DataPdAISystemPrompt))
+                            .RootElement
+                    };
 
 
 
@@ -343,8 +286,6 @@ You are an internal AI assistant of DataPdAI Gateway.
 
 
 
-
-
             request["messages"] =
                 JsonDocument.Parse(
                     JsonSerializer.Serialize(messages))
@@ -352,14 +293,37 @@ You are an internal AI assistant of DataPdAI Gateway.
 
 
 
+            if (!string.IsNullOrWhiteSpace(modelOverride))
+            {
+
+                request["model"] =
+                    JsonDocument.Parse(
+                        JsonSerializer.Serialize(modelOverride))
+                    .RootElement;
+
+
+
+                _logger.LogInformation(
+                    "Model rewritten => {Model}",
+                    modelOverride);
+
+            }
+
+
 
             return JsonSerializer.Serialize(request);
 
         }
-        catch
+        catch (Exception ex)
         {
+
+            _logger.LogError(
+                ex,
+                "Failed to transform OpenAI request body");
+
+
             return json;
+
         }
     }
-
 }

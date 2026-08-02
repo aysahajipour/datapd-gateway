@@ -117,7 +117,10 @@ builder.Services.AddDbContext<GatewayDbContext>(options =>
 // HttpClient
 // ==================================================
 
-builder.Services.AddHttpClient();
+builder.Services.AddHttpClient("NodeClient", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
 
 
 builder.Services.AddHttpClient<IRequestProxy, RequestProxy>(
@@ -181,14 +184,13 @@ builder.Services.AddSingleton<
     INodeMonitoringService,
     NodeMonitoringService>();
 
-// Health Check
-
 builder.Services.AddSingleton<
-    INodeHealthChecker,
-    NodeHealthChecker>();
+    INodeClient,
+    NodeClient>();
 
-
-
+builder.Services.AddScoped<
+    IHealthService,
+    HealthService>();
 
 
 // ==================================================
@@ -255,6 +257,9 @@ builder.Services.AddSingleton<
     ICircuitBreaker,
     CircuitBreakerService>();
 
+builder.Services.AddSingleton<
+    IRateLimiter,
+    RateLimiterService>();
 
 
 
@@ -313,10 +318,6 @@ builder.Services.AddSingleton<
 // ==================================================
 
 builder.Services.AddHostedService<
-    UsageBackgroundWorker>();
-
-
-builder.Services.AddHostedService<
     NodeHealthBackgroundWorker>();
 
 
@@ -363,6 +364,11 @@ app.UseCors();
 
 app.UseMiddleware<ApiKeyAuthenticationMiddleware>();
 
+app.UseMiddleware<ModelAuthorizationMiddleware>();
+
+app.UseMiddleware<ModelAuthorizationMiddleware>();
+
+app.UseMiddleware<RateLimitMiddleware>();
 
 app.UseHttpMetrics();
 

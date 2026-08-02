@@ -1,24 +1,18 @@
 ﻿using System.Collections.Concurrent;
-
 using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Interfaces;
-
+using DataPdAI.Gateway.Models;
 using Microsoft.Extensions.Options;
-
 
 namespace DataPdAI.Gateway.Services;
 
-
 public sealed class RateLimiterService : IRateLimiter
 {
-
     private readonly RateLimitOptions _options;
-
 
 
     private readonly ConcurrentDictionary<string, Queue<DateTime>>
         _requests = new();
-
 
 
     private readonly ConcurrentDictionary<string, int>
@@ -35,24 +29,31 @@ public sealed class RateLimiterService : IRateLimiter
 
 
 
-
-
-
-    public bool AllowRequest(
+    public RateLimitResult CheckRequest(
         string apiKey)
     {
 
         if (!_options.Enabled)
-            return true;
+        {
+            return new RateLimitResult
+            {
+                Allowed = true,
+                Limit = _options.RequestsPerMinute,
+                Remaining = _options.RequestsPerMinute,
+                RetryAfterSeconds = 0
+            };
+        }
 
 
 
-        apiKey ??= "anonymous";
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            apiKey = "anonymous";
+        }
 
 
 
-        var now =
-            DateTime.UtcNow;
+        var now = DateTime.UtcNow;
 
 
 
@@ -63,70 +64,94 @@ public sealed class RateLimiterService : IRateLimiter
 
 
 
-
         lock (queue)
         {
 
-            var limit =
+            var windowStart =
                 now.AddMinutes(-1);
 
 
 
             while (queue.Count > 0 &&
-                  queue.Peek() < limit)
+                  queue.Peek() < windowStart)
             {
                 queue.Dequeue();
             }
 
 
 
+            var remaining =
+                Math.Max(
+                    0,
+                    _options.RequestsPerMinute - queue.Count);
 
-            if (queue.Count >=
-               _options.RequestsPerMinute)
+
+
+            if (queue.Count >= _options.RequestsPerMinute)
             {
-                return false;
+
+                var retryAfter =
+                    (int)Math.Ceiling(
+                        (queue.Peek()
+                        .AddMinutes(1)
+                        - now)
+                        .TotalSeconds);
+
+
+
+                return new RateLimitResult
+                {
+                    Allowed = false,
+                    Limit = _options.RequestsPerMinute,
+                    Remaining = 0,
+                    RetryAfterSeconds =
+                        Math.Max(retryAfter, 1)
+                };
             }
 
 
 
             queue.Enqueue(now);
 
+
+
+            var active =
+                _activeRequests.AddOrUpdate(
+                    apiKey,
+                    1,
+                    (_, current) => current + 1);
+
+
+
+            if (active >
+               _options.MaxConcurrentRequests)
+            {
+
+                ReleaseRequest(apiKey);
+
+
+                return new RateLimitResult
+                {
+                    Allowed = false,
+                    Limit = _options.RequestsPerMinute,
+                    Remaining = remaining,
+                    RetryAfterSeconds = 1
+                };
+
+            }
+
+
+
+
+            return new RateLimitResult
+            {
+                Allowed = true,
+                Limit = _options.RequestsPerMinute,
+                Remaining = remaining - 1,
+                RetryAfterSeconds = 0
+            };
         }
-
-
-
-
-
-
-
-        var active =
-            _activeRequests.AddOrUpdate(
-                apiKey,
-                1,
-                (_, current) =>
-                    current + 1);
-
-
-
-        if (active >
-           _options.MaxConcurrentRequests)
-        {
-
-            ReleaseRequest(apiKey);
-
-
-            return false;
-
-        }
-
-
-
-        return true;
-
     }
-
-
-
 
 
 
@@ -137,7 +162,9 @@ public sealed class RateLimiterService : IRateLimiter
     {
 
         if (string.IsNullOrWhiteSpace(apiKey))
+        {
             apiKey = "anonymous";
+        }
 
 
 
@@ -158,10 +185,7 @@ public sealed class RateLimiterService : IRateLimiter
                 out _);
 
             return;
-
         }
-
-
 
 
 
@@ -172,7 +196,5 @@ public sealed class RateLimiterService : IRateLimiter
                 Math.Max(
                     0,
                     value - 1));
-
     }
-
 }

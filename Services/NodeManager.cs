@@ -112,17 +112,16 @@ public class NodeManager : INodeManager
         foreach (var node in _nodes.Values)
         {
             Console.WriteLine(
-                $"NODE CHECK => Name:{node.Name}, " +
-                $"Healthy:{node.IsHealthy}, " +
-                $"Circuit:{node.CircuitState}, " +
-                $"Active:{node.ActiveRequests}, " +
-                $"Max:{node.MaxConcurrentRequests}"
-            );
+                $"HEALTH DEBUG => {node.Name} | Healthy={node.IsHealthy} | Circuit={node.CircuitState}");
         }
 
 
         return _nodes.Values
-            .Where(IsAvailable)
+            .Where(node =>
+                node.IsHealthy &&
+                node.CircuitState != CircuitState.Open &&
+                node.MaxConcurrentRequests > 0 &&
+                node.ActiveRequests < node.MaxConcurrentRequests)
             .ToList();
     }
 

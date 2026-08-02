@@ -1,51 +1,34 @@
 ﻿using System.Diagnostics;
-
 using DataPdAI.Gateway.Exceptions;
 using DataPdAI.Gateway.Interfaces;
-using DataPdAI.Gateway.Models;
 using DataPdAI.Gateway.Metrics;
-
+using DataPdAI.Gateway.Models;
 
 namespace DataPdAI.Gateway.Services;
-
 
 public class GatewayService : IGatewayService
 {
     private readonly ILoadBalancer _loadBalancer;
-
     private readonly IRequestBuilder _requestBuilder;
-
     private readonly IRequestProxy _requestProxy;
-
     private readonly ILogger<GatewayService> _logger;
 
-
     private readonly INodeManager _nodeManager;
-
     private readonly ICircuitBreaker _circuitBreaker;
-
 
     private readonly IMetricsService _metrics;
 
-
     private readonly IModelRouter _modelRouter;
-
     private readonly IModelParser _modelParser;
-
 
     private readonly IRequestQueue _requestQueue;
 
-
     private readonly IRetryPolicy _retryPolicy;
 
-
     private readonly IUsageQueue _usageQueue;
-
     private readonly IUsageParser _usageParser;
 
-
     private readonly IResponseCapture _responseCapture;
-
 
     private readonly GatewayMetricsCollector _gatewayMetrics;
 
@@ -68,45 +51,29 @@ public class GatewayService : IGatewayService
         GatewayMetricsCollector gatewayMetrics,
         ILogger<GatewayService> logger)
     {
-
         _loadBalancer = loadBalancer;
-
         _requestBuilder = requestBuilder;
-
         _requestProxy = requestProxy;
-
         _retryPolicy = retryPolicy;
 
-
         _nodeManager = nodeManager;
-
         _circuitBreaker = circuitBreaker;
-
 
         _metrics = metrics;
 
-
         _modelRouter = modelRouter;
-
         _modelParser = modelParser;
-
 
         _requestQueue = requestQueue;
 
-
         _usageQueue = usageQueue;
-
         _usageParser = usageParser;
-
 
         _responseCapture = responseCapture;
 
-
         _gatewayMetrics = gatewayMetrics;
 
-
         _logger = logger;
-
     }
 
 
@@ -122,40 +89,82 @@ public class GatewayService : IGatewayService
 
 
 
-        IReadOnlyList<GpuNode> candidateNodes =
+
+        var candidateNodes =
             _modelRouter.GetCandidateNodes(
                 model ?? string.Empty);
 
 
-                if (candidateNodes.Count == 0)
-                {
-                    throw new NoHealthyNodeException();
-                }
 
 
-                var selectedNode =
-                    _loadBalancer.SelectNode(
-                        candidateNodes);
-
-
-                if (selectedNode == null)
-                {
-                    throw new NoHealthyNodeException();
-                }
-
-
-                IReadOnlyList<GpuNode> nodes =
-                    new[]
-                    {
-                selectedNode
-                    };
+        foreach (var node in candidateNodes)
+        {
+            _logger.LogInformation(
+                "Candidate Node => {Node} Healthy={Healthy} Model={Model}",
+                node.Name,
+                node.IsHealthy,
+                node.CurrentModel);
+        }
 
 
 
-        if (nodes.Count == 0)
+
+        if (candidateNodes.Count == 0)
         {
             throw new NoHealthyNodeException();
         }
+
+
+
+
+
+        var routingNodes =
+            candidateNodes
+            .Where(node =>
+                node.IsHealthy &&
+                _circuitBreaker.CanExecute(node))
+            .ToList();
+
+
+
+
+
+        var selectedNode =
+            _loadBalancer.SelectNode(
+                routingNodes);
+
+
+
+
+
+        if (selectedNode == null)
+        {
+            throw new NoHealthyNodeException();
+        }
+
+
+
+
+
+        var nodes =
+            new List<GpuNode>();
+
+
+        nodes.Add(selectedNode);
+
+
+
+
+        foreach (var node in candidateNodes)
+        {
+            if (node.Name != selectedNode.Name &&
+                node.IsHealthy)
+            {
+                nodes.Add(node);
+            }
+        }
+
+
 
 
 
@@ -166,9 +175,11 @@ public class GatewayService : IGatewayService
 
 
 
+
         _metrics.RecordRequest();
 
         _gatewayMetrics.RequestStarted();
+
 
 
 
@@ -185,7 +196,7 @@ public class GatewayService : IGatewayService
                 if (!_circuitBreaker.CanExecute(node))
                 {
                     _logger.LogWarning(
-                        "Circuit breaker open for node {Node}",
+                        "Circuit open for node {Node}",
                         node.Name);
 
                     continue;
@@ -196,8 +207,10 @@ public class GatewayService : IGatewayService
                 executedNode = true;
 
 
-                var stopwatch =
+
+                Stopwatch stopwatch =
                     Stopwatch.StartNew();
+
 
 
                 HttpRequestMessage? request = null;
@@ -220,7 +233,10 @@ public class GatewayService : IGatewayService
 
 
 
+
+
                     context.Request.EnableBuffering();
+
 
 
                     if (context.Request.Body.CanSeek)
@@ -230,11 +246,27 @@ public class GatewayService : IGatewayService
 
 
 
+
+
                     request =
                         await _requestBuilder.BuildAsync(
                             context,
                             node.BaseUrl,
+                            node.CurrentModel,
                             cancellationToken);
+
+
+
+
+
+
+                    _logger.LogInformation(
+                        "Proxying request to {Node} => {Url}",
+                        node.Name,
+                        node.BaseUrl);
+
+
+
 
 
 
@@ -245,22 +277,37 @@ public class GatewayService : IGatewayService
 
 
 
+
+
+
                     if (!response.IsSuccessStatusCode)
                     {
 
+                        _logger.LogWarning(
+                            "Node {Node} returned {Status}",
+                            node.Name,
+                            response.StatusCode);
+
+
+
+
                         _nodeManager.ReportFailure(
                             node.Name);
+
 
 
                         _circuitBreaker.RecordFailure(
                             node);
 
 
+
                         _metrics.RecordFailure(
                             node.Name);
 
 
+
                         _gatewayMetrics.RequestFailed();
+
 
 
 
@@ -272,8 +319,11 @@ public class GatewayService : IGatewayService
                         }
 
 
+
                         return response;
                     }
+
+
 
 
 
@@ -286,18 +336,12 @@ public class GatewayService : IGatewayService
 
 
 
+
                     var usage =
                         _usageParser.Parse(
                             captured.Body);
 
 
-
-                    if (usage.TotalTokens > 0)
-                    {
-                        _gatewayMetrics.RecordTokens(
-                            usage.PromptTokens,
-                            usage.CompletionTokens);
-                    }
 
 
 
@@ -306,8 +350,12 @@ public class GatewayService : IGatewayService
 
 
 
+
+
                     _nodeManager.ReportSuccess(
                         node.Name);
+
+
 
 
                     _nodeManager.UpdateLatency(
@@ -316,14 +364,17 @@ public class GatewayService : IGatewayService
 
 
 
+
                     _circuitBreaker.RecordSuccess(
                         node);
+
 
 
 
                     _metrics.RecordSuccess(
                         latencyMs,
                         node.Name);
+
 
 
 
@@ -335,51 +386,34 @@ public class GatewayService : IGatewayService
 
 
 
+
                     try
                     {
 
                         _usageQueue.Enqueue(
                             new UsageRecord
                             {
-
-                                ApiKey =
-                                    context.Items.TryGetValue(
-                                        "ApiKey",
-                                        out var key)
-
-                                    ? key?.ToString() ?? string.Empty
-
-                                    : string.Empty,
-
-
                                 Model =
                                     model ?? string.Empty,
-
 
                                 Endpoint =
                                     context.Request.Path.Value
                                     ?? string.Empty,
 
-
                                 PromptTokens =
                                     usage.PromptTokens,
-
 
                                 CompletionTokens =
                                     usage.CompletionTokens,
 
-
                                 TotalTokens =
                                     usage.TotalTokens,
-
 
                                 LatencyMs =
                                     latencyMs,
 
-
                                 StatusCode =
                                     (int)captured.Response.StatusCode,
-
 
                                 Node =
                                     node.Name
@@ -388,11 +422,9 @@ public class GatewayService : IGatewayService
                     }
                     catch (Exception ex)
                     {
-
                         _logger.LogWarning(
                             ex,
-                            "Usage enqueue failed.");
-
+                            "Usage enqueue failed");
                     }
 
 
@@ -400,17 +432,17 @@ public class GatewayService : IGatewayService
 
 
                     _logger.LogInformation(
-                        "Request completed Node={Node} Model={Model} Latency={Latency}ms Tokens={Tokens}",
+                        "Completed Node={Node} Tokens={Tokens}",
                         node.Name,
-                        model,
-                        latencyMs,
                         usage.TotalTokens);
+
 
 
 
                     return captured.Response;
 
                 }
+
 
 
                 catch (Exception ex)
@@ -423,6 +455,7 @@ public class GatewayService : IGatewayService
                         ex,
                         "Node {Node} failed",
                         node.Name);
+
 
 
 
@@ -445,12 +478,14 @@ public class GatewayService : IGatewayService
 
 
 
+
                     if (!_retryPolicy.ShouldRetry(ex))
                     {
                         throw;
                     }
 
                 }
+
 
 
 
@@ -468,6 +503,7 @@ public class GatewayService : IGatewayService
                             node.Name);
 
 
+
                         _metrics.DecrementActiveRequests();
 
                     }
@@ -475,6 +511,8 @@ public class GatewayService : IGatewayService
                 }
 
             }
+
+
 
 
 
@@ -486,9 +524,13 @@ public class GatewayService : IGatewayService
 
 
 
+
+
             throw new NoHealthyNodeException();
 
         }
+
+
 
 
 
@@ -496,6 +538,7 @@ public class GatewayService : IGatewayService
         {
 
             _gatewayMetrics.RequestFinished();
+
 
             _requestQueue.Exit();
 

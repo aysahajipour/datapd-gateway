@@ -8,7 +8,6 @@ namespace DataPdAI.Gateway.Services;
 
 public sealed class ModelRouter : IModelRouter
 {
-
     private readonly INodeManager _nodeManager;
 
     private readonly ModelRoutingOptions _options;
@@ -31,39 +30,25 @@ public sealed class ModelRouter : IModelRouter
 
 
 
-
     public IReadOnlyList<GpuNode> GetCandidateNodes(
         string model)
     {
 
-
         if (string.IsNullOrWhiteSpace(model))
         {
-            _logger.LogWarning(
-                "Model name is empty.");
-
             return Array.Empty<GpuNode>();
         }
 
 
 
 
-
-
-        // Resolve model aliases
+        // Alias handling
 
         if (_options.Aliases != null &&
             _options.Aliases.TryGetValue(
                 model,
                 out var alias))
         {
-
-            _logger.LogInformation(
-                "Model alias resolved {Original} => {Alias}",
-                model,
-                alias);
-
-
             model = alias;
         }
 
@@ -71,18 +56,85 @@ public sealed class ModelRouter : IModelRouter
 
 
 
-
-
-        var healthyNodes =
+        var allNodes =
             _nodeManager
-                .GetHealthyNodes();
+            .GetAllNodes()
+            .ToList();
 
 
 
 
-        if (healthyNodes.Count == 0)
+
+        // Exact model nodes
+
+        var exactNodes =
+            allNodes
+            .Where(node =>
+                string.Equals(
+                    node.CurrentModel,
+                    model,
+                    StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+
+
+
+
+
+        // Healthy exact model nodes
+
+        var healthyExactNodes =
+            exactNodes
+            .Where(node =>
+                _nodeManager.IsAvailable(node))
+            .OrderByDescending(node =>
+                node.Weight)
+            .ToList();
+
+
+
+
+
+
+        if (healthyExactNodes.Count > 0)
         {
 
+            foreach (var node in healthyExactNodes)
+            {
+                _logger.LogInformation(
+                    "Exact model candidate => {Node} Model={Model}",
+                    node.Name,
+                    node.CurrentModel);
+            }
+
+
+            return healthyExactNodes;
+        }
+
+
+
+
+
+
+
+        // Fallback nodes
+
+        var fallbackNodes =
+            allNodes
+            .Where(node =>
+                _nodeManager.IsAvailable(node))
+            .OrderByDescending(node =>
+                node.Weight)
+            .ToList();
+
+
+
+
+
+
+
+        if (fallbackNodes.Count == 0)
+        {
             _logger.LogWarning(
                 "No healthy nodes available for model {Model}",
                 model);
@@ -98,79 +150,36 @@ public sealed class ModelRouter : IModelRouter
 
 
 
-        foreach (var node in healthyNodes)
+        if (exactNodes.Count > 0)
+        {
+            _logger.LogWarning(
+                "Exact model {Model} unavailable. Using fallback nodes.",
+                model);
+        }
+        else
+        {
+            _logger.LogWarning(
+                "Model {Model} not found. Using fallback nodes.",
+                model);
+        }
+
+
+
+
+
+
+        foreach (var node in fallbackNodes)
         {
             _logger.LogInformation(
-                "Checking node {Node}. CurrentModel={CurrentModel}",
+                "Fallback candidate => {Node} Model={Model}",
                 node.Name,
-                node.CurrentModel ?? "none");
+                node.CurrentModel);
         }
 
 
 
 
 
-
-
-
-        var matchedNodes =
-            healthyNodes
-            .Where(node =>
-            {
-
-                // Node has no model restriction
-                if (string.IsNullOrWhiteSpace(
-                    node.CurrentModel))
-                {
-                    return true;
-                }
-
-
-
-                return string.Equals(
-                    node.CurrentModel,
-                    model,
-                    StringComparison.OrdinalIgnoreCase);
-
-            })
-            .ToList();
-
-
-
-
-
-
-
-
-
-        if (matchedNodes.Count == 0)
-        {
-
-            _logger.LogWarning(
-                "No node supports requested model {Model}",
-                model);
-
-
-            return Array.Empty<GpuNode>();
-
-        }
-
-
-
-
-
-
-
-
-        _logger.LogInformation(
-            "Model {Model} routed to {Count} nodes",
-            model,
-            matchedNodes.Count);
-
-
-
-
-        return matchedNodes;
+        return fallbackNodes;
     }
-
 }

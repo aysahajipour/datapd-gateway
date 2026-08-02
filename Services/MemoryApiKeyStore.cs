@@ -1,47 +1,97 @@
 ﻿using System.Collections.Concurrent;
+using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Models;
+using Microsoft.Extensions.Options;
 
 namespace DataPdAI.Gateway.Services;
 
 public sealed class MemoryApiKeyStore : IApiKeyStore
 {
     private readonly ConcurrentDictionary<string, ApiKey> _keys =
-        new(StringComparer.Ordinal);
+        new(StringComparer.OrdinalIgnoreCase);
 
-    public MemoryApiKeyStore()
+
+    public MemoryApiKeyStore(
+        IOptions<ApiKeyOptions> options)
     {
-        Seed();
+        LoadFromConfiguration(options.Value);
     }
 
-    private void Seed()
+
+
+    private void LoadFromConfiguration(
+        ApiKeyOptions options)
     {
-        var apiKey = new ApiKey
+        foreach (var client in options.Clients)
         {
-            Id = Guid.NewGuid(),
+            var apiKey = new ApiKey
+            {
+                Id = Guid.NewGuid(),
 
-            Name = "Development",
+                Name = client.ClientName,
 
-            Owner = "Local",
+                Owner = "Configuration",
 
-            Key = "test-key",
+                Key = client.Key,
 
-            Role = "Administrator",
+                Role = "Client",
 
-            Enabled = true,
+                Enabled = client.Active,
 
-            RequestsPerMinute = 1000,
+                RequestsPerMinute = client.RequestsPerMinute,
 
-            TokensPerMinute = 1_000_000
-        };
+                TokensPerMinute = (int)client.MonthlyLimit
+            };
 
-        apiKey.AllowedModels.Add(
-            "Qwen/Qwen2.5-3B-Instruct");
 
-        _keys.TryAdd(
-            apiKey.Key,
-            apiKey);
+            foreach (var model in client.AllowedModels)
+            {
+                apiKey.AllowedModels.Add(model);
+            }
+
+
+            _keys.TryAdd(
+                apiKey.Key,
+                apiKey);
+        }
+
+
+        // fallback for development
+        if (_keys.IsEmpty)
+        {
+            var apiKey = new ApiKey
+            {
+                Id = Guid.NewGuid(),
+
+                Name = "Development",
+
+                Owner = "Local",
+
+                Key = "test-key",
+
+                Role = "Administrator",
+
+                Enabled = true,
+
+                RequestsPerMinute = 1000,
+
+                TokensPerMinute = 1_000_000
+            };
+
+
+            apiKey.AllowedModels.Add(
+                "Qwen/Qwen2.5-3B-Instruct-AWQ");
+
+
+            _keys.TryAdd(
+                apiKey.Key,
+                apiKey);
+        }
     }
+
+
+
 
     public Task<ApiKey?> GetAsync(
         string key,
@@ -54,6 +104,10 @@ public sealed class MemoryApiKeyStore : IApiKeyStore
         return Task.FromResult(apiKey);
     }
 
+
+
+
+
     public Task<IReadOnlyList<ApiKey>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
@@ -62,6 +116,10 @@ public sealed class MemoryApiKeyStore : IApiKeyStore
 
         return Task.FromResult(result);
     }
+
+
+
+
 
     public Task AddAsync(
         ApiKey apiKey,
@@ -73,6 +131,10 @@ public sealed class MemoryApiKeyStore : IApiKeyStore
 
         return Task.CompletedTask;
     }
+
+
+
+
 
     public Task UpdateAsync(
         ApiKey apiKey,
@@ -86,12 +148,18 @@ public sealed class MemoryApiKeyStore : IApiKeyStore
         return Task.CompletedTask;
     }
 
+
+
+
+
     public Task DeleteAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
         var item =
-            _keys.FirstOrDefault(x => x.Value.Id == id);
+            _keys.FirstOrDefault(
+                x => x.Value.Id == id);
+
 
         if (!string.IsNullOrWhiteSpace(item.Key))
         {
@@ -99,6 +167,7 @@ public sealed class MemoryApiKeyStore : IApiKeyStore
                 item.Key,
                 out _);
         }
+
 
         return Task.CompletedTask;
     }

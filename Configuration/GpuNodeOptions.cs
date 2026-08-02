@@ -5,7 +5,7 @@ public class GpuNodeOptions
     public string Name { get; set; } = string.Empty;
 
 
-    public string Url { get; set; } = string.Empty;
+    public string BaseUrl { get; set; } = string.Empty;
 
 
     public int Priority { get; set; }

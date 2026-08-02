@@ -19,7 +19,7 @@ public sealed class ApiKey
 
     public int RequestsPerMinute { get; set; } = 60;
 
-    public int TokensPerMinute { get; set; } = 60000;
+    public long TokensPerMinute { get; set; } = 60000;
 
     public string Role { get; set; } = "Standard";
 
