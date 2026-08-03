@@ -25,7 +25,6 @@ public sealed class UsageRepository : IUsageStore
         UsageRecord record,
         CancellationToken cancellationToken = default)
     {
-
         ApiKeyEntity? apiKey = null;
 
 
@@ -53,6 +52,7 @@ public sealed class UsageRepository : IUsageStore
         {
             Id = Guid.NewGuid(),
 
+
             Timestamp =
                 record.Timestamp == default
                     ? DateTime.UtcNow
@@ -62,19 +62,29 @@ public sealed class UsageRepository : IUsageStore
             ApiKeyId = apiKey?.Id,
 
 
+            ClientName = string.Empty,
+
+
             Model = record.Model,
+
 
             Endpoint = record.Endpoint,
 
+
             PromptTokens = record.PromptTokens,
+
 
             CompletionTokens = record.CompletionTokens,
 
+
             TotalTokens = record.TotalTokens,
+
 
             LatencyMs = record.LatencyMs,
 
+
             StatusCode = record.StatusCode,
+
 
             Node = record.Node
         };
@@ -101,15 +111,47 @@ public sealed class UsageRepository : IUsageStore
     public async Task<IReadOnlyList<UsageRecord>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
-
         return await _context
             .UsageRecords
 
             .OrderByDescending(
                 x => x.Timestamp)
 
-            .Select(
-                x => Map(x))
+            .Select(x => new UsageRecord
+            {
+                Timestamp = x.Timestamp,
+
+
+                ApiKey =
+                    x.ApiKey != null
+                        ? x.ApiKey.KeyHash
+                        : string.Empty,
+
+
+                Model = x.Model,
+
+
+                Endpoint = x.Endpoint,
+
+
+                PromptTokens = x.PromptTokens,
+
+
+                CompletionTokens = x.CompletionTokens,
+
+
+                TotalTokens = x.TotalTokens,
+
+
+                LatencyMs = x.LatencyMs,
+
+
+                StatusCode = x.StatusCode,
+
+
+                Node = x.Node
+
+            })
 
             .ToListAsync(
                 cancellationToken);
@@ -125,7 +167,6 @@ public sealed class UsageRepository : IUsageStore
         string apiKey,
         CancellationToken cancellationToken = default)
     {
-
         return await _context
             .UsageRecords
 
@@ -137,8 +178,41 @@ public sealed class UsageRepository : IUsageStore
             .OrderByDescending(
                 x => x.Timestamp)
 
-            .Select(
-                x => Map(x))
+            .Select(x => new UsageRecord
+            {
+                Timestamp = x.Timestamp,
+
+
+                ApiKey =
+                    x.ApiKey != null
+                        ? x.ApiKey.KeyHash
+                        : string.Empty,
+
+
+                Model = x.Model,
+
+
+                Endpoint = x.Endpoint,
+
+
+                PromptTokens = x.PromptTokens,
+
+
+                CompletionTokens = x.CompletionTokens,
+
+
+                TotalTokens = x.TotalTokens,
+
+
+                LatencyMs = x.LatencyMs,
+
+
+                StatusCode = x.StatusCode,
+
+
+                Node = x.Node
+
+            })
 
             .ToListAsync(
                 cancellationToken);
@@ -153,7 +227,6 @@ public sealed class UsageRepository : IUsageStore
     public async Task ClearAsync(
         CancellationToken cancellationToken = default)
     {
-
         await _context
             .UsageRecords
 
@@ -161,51 +234,6 @@ public sealed class UsageRepository : IUsageStore
                 cancellationToken);
     }
 
-
-
-
-
-
-
-
-    private static UsageRecord Map(
-        UsageRecordEntity entity)
-    {
-
-        return new UsageRecord
-        {
-            Timestamp = entity.Timestamp,
-
-
-            ApiKey =
-                entity.ApiKey?.KeyHash
-                ?? string.Empty,
-
-
-            Model = entity.Model,
-
-
-            Endpoint = entity.Endpoint,
-
-
-            PromptTokens = entity.PromptTokens,
-
-
-            CompletionTokens = entity.CompletionTokens,
-
-
-            TotalTokens = entity.TotalTokens,
-
-
-            LatencyMs = entity.LatencyMs,
-
-
-            StatusCode = entity.StatusCode,
-
-
-            Node = entity.Node
-        };
-    }
 
 
 

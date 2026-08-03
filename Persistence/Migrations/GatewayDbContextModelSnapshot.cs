@@ -121,6 +121,9 @@ namespace DataPdAI.Gateway.Persistence.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("GpuNodeId")
+                        .HasColumnType("uuid");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -137,13 +140,19 @@ namespace DataPdAI.Gateway.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<Guid?>("ProviderId")
+                        .HasColumnType("uuid");
+
                     b.Property<bool>("SupportsStreaming")
                         .HasColumnType("boolean");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Name")
-                        .IsUnique();
+                    b.HasIndex("GpuNodeId");
+
+                    b.HasIndex("Name");
+
+                    b.HasIndex("ProviderId");
 
                     b.ToTable("Models", (string)null);
                 });
@@ -192,6 +201,10 @@ namespace DataPdAI.Gateway.Persistence.Migrations
                     b.Property<Guid?>("ApiKeyId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ClientName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<int>("CompletionTokens")
                         .HasColumnType("integer");
 
@@ -199,6 +212,13 @@ namespace DataPdAI.Gateway.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ErrorMessage")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsStreaming")
+                        .HasColumnType("boolean");
 
                     b.Property<double>("LatencyMs")
                         .HasColumnType("double precision");
@@ -215,6 +235,10 @@ namespace DataPdAI.Gateway.Persistence.Migrations
 
                     b.Property<int>("PromptTokens")
                         .HasColumnType("integer");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<int>("StatusCode")
                         .HasColumnType("integer");
@@ -277,6 +301,23 @@ namespace DataPdAI.Gateway.Persistence.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.ModelEntity", b =>
+                {
+                    b.HasOne("DataPdAI.Gateway.Persistence.Entities.GpuNodeEntity", "GpuNode")
+                        .WithMany("Models")
+                        .HasForeignKey("GpuNodeId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("DataPdAI.Gateway.Persistence.Entities.ProviderEntity", "ProviderEntity")
+                        .WithMany("Models")
+                        .HasForeignKey("ProviderId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("GpuNode");
+
+                    b.Navigation("ProviderEntity");
+                });
+
             modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.UsageRecordEntity", b =>
                 {
                     b.HasOne("DataPdAI.Gateway.Persistence.Entities.ApiKeyEntity", "ApiKey")
@@ -290,6 +331,16 @@ namespace DataPdAI.Gateway.Persistence.Migrations
             modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.ApiKeyEntity", b =>
                 {
                     b.Navigation("UsageRecords");
+                });
+
+            modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.GpuNodeEntity", b =>
+                {
+                    b.Navigation("Models");
+                });
+
+            modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.ProviderEntity", b =>
+                {
+                    b.Navigation("Models");
                 });
 
             modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.UserEntity", b =>

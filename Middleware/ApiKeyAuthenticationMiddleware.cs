@@ -10,22 +10,17 @@ public sealed class ApiKeyAuthenticationMiddleware
 
     private readonly ApiKeyOptions _options;
 
-    private readonly IApiKeyStore _apiKeyStore;
-
     private readonly ILogger<ApiKeyAuthenticationMiddleware> _logger;
 
 
     public ApiKeyAuthenticationMiddleware(
         RequestDelegate next,
         IOptions<ApiKeyOptions> options,
-        IApiKeyStore apiKeyStore,
         ILogger<ApiKeyAuthenticationMiddleware> logger)
     {
         _next = next;
 
         _options = options.Value;
-
-        _apiKeyStore = apiKeyStore;
 
         _logger = logger;
 
@@ -34,6 +29,7 @@ public sealed class ApiKeyAuthenticationMiddleware
             "API Key Authentication initialized. Enabled={Enabled}",
             _options.Enabled);
     }
+
 
 
 
@@ -87,6 +83,8 @@ public sealed class ApiKeyAuthenticationMiddleware
 
 
 
+
+
         // X-API-Key support
         if (string.IsNullOrWhiteSpace(apiKey) &&
             context.Request.Headers.TryGetValue(
@@ -115,10 +113,18 @@ public sealed class ApiKeyAuthenticationMiddleware
 
 
 
+        var apiKeyStore =
+            context.RequestServices
+                .GetRequiredService<IApiKeyStore>();
+
+
+
         var client =
-            await _apiKeyStore.GetAsync(
+            await apiKeyStore.GetAsync(
                 apiKey,
                 context.RequestAborted);
+
+
 
 
 
@@ -164,15 +170,19 @@ public sealed class ApiKeyAuthenticationMiddleware
 
 
 
+
         _logger.LogInformation(
             "Client authenticated {Client}",
             client.Name);
 
 
 
+
         await _next(context);
 
     }
+
+
 
 
 
@@ -191,6 +201,7 @@ public sealed class ApiKeyAuthenticationMiddleware
             ||
             path.StartsWithSegments("/api/admin");
     }
+
 
 
 
@@ -225,6 +236,7 @@ public sealed class ApiKeyAuthenticationMiddleware
                 }
             });
     }
+
 
 
 

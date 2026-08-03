@@ -17,7 +17,6 @@ using Serilog;
 var builder = WebApplication.CreateBuilder(args);
 
 
-
 // ==================================================
 // Serilog
 // ==================================================
@@ -165,7 +164,8 @@ builder.Services.AddScoped<IModelRegistry, ModelRegistry>();
 
 // Temporary memory api key store
 
-builder.Services.AddSingleton<IApiKeyStore, MemoryApiKeyStore>();
+builder.Services.AddScoped<IApiKeyStore,
+DatabaseApiKeyStore>();
 
 
 
@@ -340,7 +340,6 @@ app.Services
 
 
 
-
 // ==================================================
 // Middleware Pipeline
 // ==================================================
@@ -362,22 +361,32 @@ app.UseSerilogRequestLogging();
 app.UseCors();
 
 
-app.UseMiddleware<ApiKeyAuthenticationMiddleware>();
+// ================================
+// Security Pipeline
+// ================================
 
-app.UseMiddleware<ModelAuthorizationMiddleware>();
+app.UseMiddleware<ApiKeyAuthenticationMiddleware>();
 
 app.UseMiddleware<ModelAuthorizationMiddleware>();
 
 app.UseMiddleware<RateLimitMiddleware>();
 
+
+// ================================
+// Metrics
+// ================================
+
 app.UseHttpMetrics();
 
+
+// ================================
+// Endpoints
+// ================================
 
 app.UseAuthorization();
 
 
 app.MapControllers();
-
 
 app.MapMetrics();
 

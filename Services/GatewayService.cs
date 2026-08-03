@@ -389,36 +389,64 @@ public class GatewayService : IGatewayService
 
                     try
                     {
-
                         _usageQueue.Enqueue(
                             new UsageRecord
                             {
                                 Model =
                                     model ?? string.Empty,
 
+
                                 Endpoint =
                                     context.Request.Path.Value
                                     ?? string.Empty,
 
+
                                 PromptTokens =
                                     usage.PromptTokens,
+
 
                                 CompletionTokens =
                                     usage.CompletionTokens,
 
+
                                 TotalTokens =
                                     usage.TotalTokens,
+
 
                                 LatencyMs =
                                     latencyMs,
 
+
                                 StatusCode =
                                     (int)captured.Response.StatusCode,
 
-                                Node =
-                                    node.Name
-                            });
 
+                                Node =
+                                    node.Name,
+
+
+                                ClientName =
+                                    context.Request.Headers["User-Agent"]
+                                        .FirstOrDefault()
+                                    ?? string.Empty,
+
+
+                                IsStreaming =
+                                    context.Request.Query["stream"]
+                                        .FirstOrDefault()
+                                        ?.Equals(
+                                            "true",
+                                            StringComparison.OrdinalIgnoreCase)
+                                    ?? false,
+
+
+                                RequestId =
+                                    context.TraceIdentifier,
+
+
+                                ErrorMessage =
+                                    string.Empty
+                            });
                     }
                     catch (Exception ex)
                     {
