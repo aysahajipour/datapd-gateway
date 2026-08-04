@@ -42,6 +42,7 @@ public sealed class ModelRouter : IModelRouter
 
 
 
+
         // Alias handling
 
         if (_options.Aliases != null &&
@@ -65,7 +66,7 @@ public sealed class ModelRouter : IModelRouter
 
 
 
-        // Exact model nodes
+        // Find exact model nodes
 
         var exactNodes =
             allNodes
@@ -80,8 +81,7 @@ public sealed class ModelRouter : IModelRouter
 
 
 
-
-        // Healthy exact model nodes
+        // Find healthy exact model nodes
 
         var healthyExactNodes =
             exactNodes
@@ -90,7 +90,6 @@ public sealed class ModelRouter : IModelRouter
             .OrderByDescending(node =>
                 node.Weight)
             .ToList();
-
 
 
 
@@ -115,71 +114,24 @@ public sealed class ModelRouter : IModelRouter
 
 
 
-
-
-        // Fallback nodes
-
-        var fallbackNodes =
-            allNodes
-            .Where(node =>
-                _nodeManager.IsAvailable(node))
-            .OrderByDescending(node =>
-                node.Weight)
-            .ToList();
-
-
-
-
-
-
-
-        if (fallbackNodes.Count == 0)
-        {
-            _logger.LogWarning(
-                "No healthy nodes available for model {Model}",
-                model);
-
-
-            return Array.Empty<GpuNode>();
-        }
-
-
-
-
-
-
-
+        // No healthy node for requested model
 
         if (exactNodes.Count > 0)
         {
             _logger.LogWarning(
-                "Exact model {Model} unavailable. Using fallback nodes.",
+                "Requested model {Model} exists but no healthy node available.",
                 model);
         }
         else
         {
             _logger.LogWarning(
-                "Model {Model} not found. Using fallback nodes.",
+                "Requested model {Model} not found in cluster.",
                 model);
         }
 
 
 
 
-
-
-        foreach (var node in fallbackNodes)
-        {
-            _logger.LogInformation(
-                "Fallback candidate => {Node} Model={Model}",
-                node.Name,
-                node.CurrentModel);
-        }
-
-
-
-
-
-        return fallbackNodes;
+        return Array.Empty<GpuNode>();
     }
 }

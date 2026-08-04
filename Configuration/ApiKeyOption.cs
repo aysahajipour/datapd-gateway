@@ -1,29 +1,23 @@
 ﻿namespace DataPdAI.Gateway.Configuration;
 
 
-public class ApiKeyOptions
+public sealed class ApiKeyOptions
 {
-
-    public const string SectionName =
-        "ApiKey";
-
+    public const string SectionName = "ApiKey";
 
 
     public bool Enabled { get; set; } = true;
 
 
-
     public List<ApiClient> Clients { get; set; }
         = new();
-
 }
 
 
 
 
 
-
-public class ApiClient
+public sealed class ApiClient
 {
 
     public string Key { get; set; }
@@ -41,16 +35,13 @@ public class ApiClient
 
 
 
-
     public List<string> AllowedModels { get; set; }
         = new();
 
 
 
-
     public long MonthlyLimit { get; set; }
         = long.MaxValue;
-
 
 
 

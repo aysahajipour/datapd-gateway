@@ -1,4 +1,5 @@
-﻿using DataPdAI.Gateway.Interfaces;
+﻿using DataPdAI.Gateway.Exceptions;
+using DataPdAI.Gateway.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 using System.Text;
 
@@ -12,6 +13,7 @@ public class OpenAIController : ControllerBase
     private readonly ILogger<OpenAIController> _logger;
     private readonly IStreamProcessor _streamProcessor;
 
+
     public OpenAIController(
         IGatewayService gatewayService,
         ILogger<OpenAIController> logger,
@@ -23,14 +25,19 @@ public class OpenAIController : ControllerBase
     }
 
 
+
+
+
     [HttpPost("chat/completions")]
     public async Task ChatCompletions(
         CancellationToken cancellationToken)
     {
         HttpResponseMessage? upstream = null;
 
+
         try
         {
+
             // ================================
             // DEBUG RAW REQUEST BODY
             // ================================
@@ -39,29 +46,40 @@ public class OpenAIController : ControllerBase
 
             Request.Body.Position = 0;
 
+
             using (var reader = new StreamReader(
                 Request.Body,
                 Encoding.UTF8,
                 leaveOpen: true))
             {
-                var rawBody = await reader.ReadToEndAsync(
-                    cancellationToken);
+                var rawBody =
+                    await reader.ReadToEndAsync(
+                        cancellationToken);
+
 
                 _logger.LogInformation(
                     "CONTROLLER RAW BODY => {Body}",
                     rawBody);
             }
 
+
             Request.Body.Position = 0;
 
 
+
+
+
             // ================================
-            // Forward to Gateway
+            // Forward Request
             // ================================
 
-            upstream = await _gatewayService.ForwardAsync(
-                HttpContext,
-                cancellationToken);
+            upstream =
+                await _gatewayService.ForwardAsync(
+                    HttpContext,
+                    cancellationToken);
+
+
+
 
 
             Response.StatusCode =
@@ -71,8 +89,13 @@ public class OpenAIController : ControllerBase
             CopyHeaders(upstream);
 
 
+
+
+
             var contentType =
-                upstream.Content.Headers.ContentType?.ToString();
+                upstream.Content.Headers.ContentType?
+                .ToString();
+
 
 
             if (!string.IsNullOrWhiteSpace(contentType))
@@ -81,14 +104,19 @@ public class OpenAIController : ControllerBase
             }
 
 
+
+
+
             if (contentType != null &&
                 contentType.Contains(
                     "text/event-stream",
                     StringComparison.OrdinalIgnoreCase))
             {
+
                 Response.Headers.Append(
                     "Cache-Control",
                     "no-cache");
+
 
                 Response.Headers.Append(
                     "X-Accel-Buffering",
@@ -96,13 +124,24 @@ public class OpenAIController : ControllerBase
             }
 
 
+
+
+
+
             await Response.StartAsync(
                 cancellationToken);
 
 
+
+
+
             await using var upstreamStream =
-                await upstream.Content.ReadAsStreamAsync(
+                await upstream.Content
+                .ReadAsStreamAsync(
                     cancellationToken);
+
+
+
 
 
             await _streamProcessor.ProcessAsync(
@@ -111,37 +150,102 @@ public class OpenAIController : ControllerBase
                 cancellationToken);
 
 
+
+
+
             await Response.Body.FlushAsync(
                 cancellationToken);
+
         }
+
+
+
+        catch (NoHealthyNodeException ex)
+        {
+
+            _logger.LogWarning(
+                ex,
+                "No healthy inference node available");
+
+
+            if (!Response.HasStarted)
+            {
+
+                Response.StatusCode =
+                    StatusCodes.Status503ServiceUnavailable;
+
+
+                await Response.WriteAsJsonAsync(
+                    new
+                    {
+                        error = new
+                        {
+                            message =
+                                "No healthy inference node available.",
+
+                            type =
+                                "server_error",
+
+                            code =
+                                "model_unavailable"
+                        }
+                    },
+                    cancellationToken);
+            }
+
+        }
+
+
+
+
         catch (OperationCanceledException)
         {
+
             _logger.LogInformation(
-                "Client disconnected during OpenAI streaming request");
+                "Client disconnected during OpenAI request");
+
         }
+
+
+
+
         catch (Exception ex)
         {
+
             _logger.LogError(
                 ex,
                 "OpenAI proxy failed");
 
 
+
             if (!Response.HasStarted)
             {
+
                 Response.StatusCode =
                     StatusCodes.Status500InternalServerError;
 
 
-                await Response.WriteAsJsonAsync(new
-                {
-                    error = new
+
+                await Response.WriteAsJsonAsync(
+                    new
                     {
-                        message = "DataPdAI Gateway error",
-                        type = "gateway_error"
-                    }
-                });
+                        error = new
+                        {
+                            message =
+                                "DataPdAI Gateway error",
+
+                            type =
+                                "gateway_error"
+                        }
+                    },
+                    cancellationToken);
             }
+
         }
+
+
+
+
         finally
         {
             upstream?.Dispose();
@@ -150,11 +254,17 @@ public class OpenAIController : ControllerBase
 
 
 
+
+
+
+
     private void CopyHeaders(
         HttpResponseMessage response)
     {
+
         foreach (var header in response.Headers)
         {
+
             if (IsHopByHop(header.Key))
                 continue;
 
@@ -163,10 +273,14 @@ public class OpenAIController : ControllerBase
                 header.Key,
                 header.Value.ToArray());
         }
+
+
+
 
 
         foreach (var header in response.Content.Headers)
         {
+
             if (IsHopByHop(header.Key))
                 continue;
 
@@ -175,6 +289,9 @@ public class OpenAIController : ControllerBase
                 header.Key,
                 header.Value.ToArray());
         }
+
+
+
 
 
         Response.Headers.Remove(
@@ -183,9 +300,14 @@ public class OpenAIController : ControllerBase
 
 
 
+
+
+
+
     private static bool IsHopByHop(
         string header)
     {
+
         return header.Equals(
                 "Connection",
                 StringComparison.OrdinalIgnoreCase)

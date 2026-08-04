@@ -120,10 +120,21 @@ public class GatewayService : IGatewayService
 
         var routingNodes =
             candidateNodes
-            .Where(node =>
-                node.IsHealthy &&
-                _circuitBreaker.CanExecute(node))
-            .ToList();
+                .Where(node =>
+                    node.IsHealthy &&
+                    _nodeManager.IsAvailable(node) &&
+                    _circuitBreaker.CanExecute(node))
+                .ToList();
+
+
+        if (routingNodes.Count == 0)
+        {
+            _logger.LogWarning(
+                "Requested model {Model} exists but no healthy node available.",
+                model);
+
+            throw new NoHealthyNodeException();
+        }
 
 
 
@@ -155,10 +166,9 @@ public class GatewayService : IGatewayService
 
 
 
-        foreach (var node in candidateNodes)
+        foreach (var node in routingNodes)
         {
-            if (node.Name != selectedNode.Name &&
-                node.IsHealthy)
+            if (node.Name != selectedNode.Name)
             {
                 nodes.Add(node);
             }

@@ -17,19 +17,23 @@ public sealed class DatabaseApiKeyStore : IApiKeyStore
 
 
 
-
     public async Task<ApiKey?> GetAsync(
         string key,
         CancellationToken cancellationToken = default)
     {
+
         var entity =
             await _repository.GetByHashAsync(
                 key,
                 cancellationToken);
 
 
+
         if (entity == null)
+        {
             return null;
+        }
+
 
 
 
@@ -39,12 +43,12 @@ public sealed class DatabaseApiKeyStore : IApiKeyStore
 
             Name = entity.Name,
 
-            Key = entity.KeyHash,
+            Key = key,
 
             Owner =
                 entity.User != null
-                ? entity.User.Name
-                : string.Empty,
+                    ? entity.User.Name
+                    : string.Empty,
 
             Enabled =
                 entity.IsActive,
@@ -52,11 +56,19 @@ public sealed class DatabaseApiKeyStore : IApiKeyStore
             CreatedAt =
                 entity.CreatedAt,
 
-            AllowedModels = new()
-                {
-                    "Qwen/Qwen2.5-3B-Instruct-AWQ",
-                    "Qwen/Qwen2.5-1.5B-Instruct"
-                }
+
+            AllowedModels =
+            {
+                "Qwen/Qwen2.5-3B-Instruct-AWQ",
+                "Qwen/Qwen2.5-1.5B-Instruct"
+            },
+
+
+            RequestsPerMinute = 60,
+
+            TokensPerMinute = 60000,
+
+            Role = "Standard"
         };
     }
 
@@ -64,36 +76,58 @@ public sealed class DatabaseApiKeyStore : IApiKeyStore
 
 
 
-    public async Task<IReadOnlyList<ApiKey>> GetAllAsync(
+
+    public Task<IReadOnlyList<ApiKey>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        IReadOnlyList<ApiKey> result =
+            Array.Empty<ApiKey>();
+
+        return Task.FromResult(result);
     }
 
 
 
-    public async Task AddAsync(
+
+
+
+
+
+    public Task AddAsync(
         ApiKey apiKey,
         CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        throw new NotImplementedException(
+            "API Key creation will be implemented with Admin Panel.");
     }
 
 
 
-    public async Task UpdateAsync(
+
+
+
+
+
+    public Task UpdateAsync(
         ApiKey apiKey,
         CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        throw new NotImplementedException(
+            "API Key update will be implemented with Admin Panel.");
     }
 
 
 
-    public async Task DeleteAsync(
+
+
+
+
+
+    public Task DeleteAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        throw new NotImplementedException(
+            "API Key deletion will be implemented with Admin Panel.");
     }
 }
