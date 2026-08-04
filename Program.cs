@@ -320,7 +320,8 @@ builder.Services.AddSingleton<
 builder.Services.AddHostedService<
     NodeHealthBackgroundWorker>();
 
-
+builder.Services.AddHostedService<
+    UsageBackgroundWorker>();
 
 
 

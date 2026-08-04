@@ -50,7 +50,13 @@ public sealed class DatabaseApiKeyStore : IApiKeyStore
                 entity.IsActive,
 
             CreatedAt =
-                entity.CreatedAt
+                entity.CreatedAt,
+
+            AllowedModels = new()
+                {
+                    "Qwen/Qwen2.5-3B-Instruct-AWQ",
+                    "Qwen/Qwen2.5-1.5B-Instruct"
+                }
         };
     }
 
