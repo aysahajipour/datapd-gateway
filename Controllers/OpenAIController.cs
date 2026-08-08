@@ -1,6 +1,8 @@
 using DataPdAI.Gateway.Exceptions;
 using DataPdAI.Gateway.Interfaces;
+using DataPdAI.Gateway.Models;
 using Microsoft.AspNetCore.Mvc;
+using System.Text;
 
 namespace DataPdAI.Gateway.Controllers;
 
@@ -23,34 +25,80 @@ public class OpenAIController : ControllerBase
     }
 
     [HttpPost("chat/completions")]
-    public async Task ChatCompletions(
+    [Produces("application/json", "text/event-stream")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(OpenAIErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(OpenAIErrorResponse), StatusCodes.Status500InternalServerError)]
+    [ProducesResponseType(typeof(OpenAIErrorResponse), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> ChatCompletions(
+        [FromBody] OpenAIChatRequest request,
         CancellationToken cancellationToken)
     {
+        HttpContext.Items["Model"] = request.Model;
+
         HttpResponseMessage? upstream = null;
 
         try
         {
+            _logger.LogInformation(
+                "MODEL FROM CONTROLLER => {Model}",
+                request.Model);
+
             /*
              * IMPORTANT:
              *
-             * Do NOT use [FromBody] here.
+             * ASP.NET Core model binding has already consumed
+             * Request.Body at this point.
              *
-             * GatewayService / ModelParser / RequestBuilder
-             * need to read the original request body and forward
-             * it to the inference node.
+             * Enable buffering before model binding would be ideal,
+             * but since the body is already consumed, rebuild the
+             * request body from the successfully deserialized model.
+             *
+             * This guarantees GatewayService/RequestBuilder receives
+             * a non-empty JSON body.
              */
 
-            Request.EnableBuffering();
+            var rebuiltBody = System.Text.Json.JsonSerializer.Serialize(
+                request,
+                new System.Text.Json.JsonSerializerOptions
+                {
+                    PropertyNamingPolicy =
+                        System.Text.Json.JsonNamingPolicy.CamelCase
+                });
 
-            if (Request.Body.CanSeek)
-            {
-                Request.Body.Position = 0;
-            }
+            _logger.LogInformation(
+                "REBUILT REQUEST BODY => {Body}",
+                rebuiltBody);
 
-            upstream =
-                await _gatewayService.ForwardAsync(
-                    HttpContext,
-                    cancellationToken);
+            /*
+             * Replace the consumed request body with a fresh stream.
+             */
+
+            var bodyBytes = Encoding.UTF8.GetBytes(rebuiltBody);
+
+            Request.Body = new MemoryStream(bodyBytes);
+
+            Request.ContentLength = bodyBytes.Length;
+
+            Request.ContentType = "application/json";
+
+            /*
+             * Make sure RequestBuilder starts from the beginning.
+             */
+
+            Request.Body.Position = 0;
+
+            _logger.LogInformation(
+                "REQUEST BODY RESTORED => {Length} bytes",
+                bodyBytes.Length);
+
+            /*
+             * Forward to GatewayService.
+             */
+
+            upstream = await _gatewayService.ForwardAsync(
+                HttpContext,
+                cancellationToken);
 
             Response.StatusCode =
                 (int)upstream.StatusCode;
@@ -65,10 +113,16 @@ public class OpenAIController : ControllerBase
                 Response.ContentType = contentType;
             }
 
-            if (contentType != null &&
+            /*
+             * SSE / streaming response.
+             */
+
+            if (
+                contentType != null &&
                 contentType.Contains(
                     "text/event-stream",
-                    StringComparison.OrdinalIgnoreCase))
+                    StringComparison.OrdinalIgnoreCase)
+            )
             {
                 Response.Headers.Append(
                     "Cache-Control",
@@ -93,6 +147,8 @@ public class OpenAIController : ControllerBase
 
             await Response.Body.FlushAsync(
                 cancellationToken);
+
+            return new EmptyResult();
         }
         catch (NoHealthyNodeException ex)
         {
@@ -102,31 +158,32 @@ public class OpenAIController : ControllerBase
 
             if (!Response.HasStarted)
             {
-                Response.StatusCode =
-                    StatusCodes.Status503ServiceUnavailable;
-
-                await Response.WriteAsJsonAsync(
-                    new
+                return StatusCode(
+                    StatusCodes.Status503ServiceUnavailable,
+                    new OpenAIErrorResponse
                     {
-                        error = new
+                        Error = new OpenAIError
                         {
-                            message =
+                            Message =
                                 "No healthy inference node available.",
 
-                            type =
+                            Type =
                                 "server_error",
 
-                            code =
+                            Code =
                                 "model_unavailable"
                         }
-                    },
-                    cancellationToken);
+                    });
             }
+
+            return new EmptyResult();
         }
         catch (OperationCanceledException)
         {
             _logger.LogInformation(
                 "Client disconnected during OpenAI request");
+
+            return new EmptyResult();
         }
         catch (Exception ex)
         {
@@ -136,23 +193,25 @@ public class OpenAIController : ControllerBase
 
             if (!Response.HasStarted)
             {
-                Response.StatusCode =
-                    StatusCodes.Status500InternalServerError;
-
-                await Response.WriteAsJsonAsync(
-                    new
+                return StatusCode(
+                    StatusCodes.Status500InternalServerError,
+                    new OpenAIErrorResponse
                     {
-                        error = new
+                        Error = new OpenAIError
                         {
-                            message =
+                            Message =
                                 "DataPdAI Gateway error",
 
-                            type =
+                            Type =
+                                "gateway_error",
+
+                            Code =
                                 "gateway_error"
                         }
-                    },
-                    cancellationToken);
+                    });
             }
+
+            return new EmptyResult();
         }
         finally
         {
@@ -190,7 +249,8 @@ public class OpenAIController : ControllerBase
     private static bool IsHopByHop(
         string header)
     {
-        return header.Equals(
+        return
+            header.Equals(
                 "Connection",
                 StringComparison.OrdinalIgnoreCase)
 

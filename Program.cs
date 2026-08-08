@@ -3,6 +3,7 @@ using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Metrics;
 using DataPdAI.Gateway.Middleware;
 using DataPdAI.Gateway.Persistence;
+using DataPdAI.Gateway.Persistence.Seed;
 using DataPdAI.Gateway.Persistence.Repositories;
 using DataPdAI.Gateway.Services;
 using DataPdAI.Gateway.Streaming;
@@ -157,6 +158,7 @@ builder.Services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
 
 builder.Services.AddScoped<IApiKeyService, ApiKeyService>();
 
+builder.Services.AddScoped<IGpuNodeRepository, GpuNodeRepository>();
 
 builder.Services.AddScoped<IModelRegistry, ModelRegistry>();
 
@@ -331,14 +333,29 @@ builder.Services.AddHostedService<
 
 var app = builder.Build();
 
+// ==================================================
+// Database Seed + Load Nodes
+// ==================================================
 
+using (var scope = app.Services.CreateScope())
+{
+    var dbContext =
+        scope.ServiceProvider
+            .GetRequiredService<GatewayDbContext>();
+
+    await DatabaseSeeder.SeedAsync(dbContext);
+
+    var nodeManager =
+        scope.ServiceProvider
+            .GetRequiredService<INodeManager>();
+
+    await nodeManager.LoadNodesFromDatabaseAsync();
+}
 
 // Initialize custom metrics
 
 app.Services
     .GetRequiredService<GatewayMetricsCollector>();
-
-
 
 
 // ==================================================

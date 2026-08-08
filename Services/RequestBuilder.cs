@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using DataPdAI.Gateway.Interfaces;
@@ -9,42 +9,11 @@ public class RequestBuilder : IRequestBuilder
 {
     private readonly ILogger<RequestBuilder> _logger;
 
-
-    private const string DataPdAISystemPrompt =
-"""
-You are DataPdAI Assistant.
-
-You are running inside DataPdAI Gateway.
-
-DataPdAI Gateway is a self-hosted AI inference gateway built with ASP.NET Core.
-
-Architecture:
-- OpenAI compatible API
-- API Key authentication
-- Rate limiting
-- Request queue management
-- GPU node routing
-- Load balancing
-- Circuit breaker
-- Health monitoring
-- Prometheus metrics
-- vLLM integration
-
-You must answer questions based only on DataPdAI Gateway architecture.
-
-Do not claim DataPdAI belongs to Alibaba Cloud, OpenAI, or any external company.
-
-You are an internal AI assistant of DataPdAI Gateway.
-""";
-
-
     public RequestBuilder(
         ILogger<RequestBuilder> logger)
     {
         _logger = logger;
     }
-
-
 
     public async Task<HttpRequestMessage> BuildAsync(
         HttpContext context,
@@ -52,278 +21,218 @@ You are an internal AI assistant of DataPdAI Gateway.
         string modelOverride,
         CancellationToken cancellationToken = default)
     {
+        var uri = new Uri(
+            $"{targetUrl.TrimEnd('/')}{context.Request.Path}{context.Request.QueryString}");
 
-        var uri =
-            new Uri(
-                $"{targetUrl}{context.Request.Path}{context.Request.QueryString}");
+        var request = new HttpRequestMessage(
+            new HttpMethod(context.Request.Method),
+            uri);
 
-
-
-        var request =
-            new HttpRequestMessage(
-                new HttpMethod(context.Request.Method),
-                uri);
-
-
-
-        request.Version =
-            HttpVersion.Version20;
-
-
+        request.Version = HttpVersion.Version20;
         request.VersionPolicy =
             HttpVersionPolicy.RequestVersionOrLower;
 
+        // ============================================================
+        // BODY
+        // ============================================================
 
+        var methodHasBody =
+            HttpMethods.IsPost(context.Request.Method) ||
+            HttpMethods.IsPut(context.Request.Method) ||
+            HttpMethods.IsPatch(context.Request.Method);
 
-        if (context.Request.ContentLength > 0)
+        if (methodHasBody)
         {
-
             context.Request.EnableBuffering();
 
+            if (context.Request.Body.CanSeek)
+            {
+                context.Request.Body.Position = 0;
+            }
+
+            using var reader = new StreamReader(
+                context.Request.Body,
+                Encoding.UTF8,
+                detectEncodingFromByteOrderMarks: false,
+                leaveOpen: true);
+
+            var body = await reader.ReadToEndAsync(
+                cancellationToken);
 
             if (context.Request.Body.CanSeek)
             {
                 context.Request.Body.Position = 0;
             }
 
+            _logger.LogInformation(
+                "REQUEST BODY LENGTH => {Length}",
+                body.Length);
 
+            _logger.LogInformation(
+                "REQUEST BODY BEFORE FORWARD => {Body}",
+                body);
 
-            using var reader =
-                new StreamReader(
-                    context.Request.Body,
-                    Encoding.UTF8,
-                    false,
-                    leaveOpen: true);
-
-
-
-            var body =
-                await reader.ReadToEndAsync(
-                    cancellationToken);
-
-
-
-            if (context.Request.Body.CanSeek)
+            if (string.IsNullOrWhiteSpace(body))
             {
-                context.Request.Body.Position = 0;
+                throw new InvalidOperationException(
+                    "Request body is empty.");
             }
 
+            // --------------------------------------------------------
+            // Chat completion transformation
+            // --------------------------------------------------------
 
-
-            if (context.Request.Path
-                .StartsWithSegments(
+            if (context.Request.Path.StartsWithSegments(
                     "/v1/chat/completions"))
             {
-                body =
-                    InjectSystemPrompt(
-                        body,
-                        modelOverride);
+                body = PrepareChatCompletionRequest(
+                    body,
+                    modelOverride);
+
+                _logger.LogInformation(
+                    "REQUEST BODY AFTER PREPARE => {Body}",
+                    body);
             }
 
-
+            // --------------------------------------------------------
+            // ALWAYS send JSON to vLLM
+            // --------------------------------------------------------
 
             request.Content =
                 new StringContent(
                     body,
                     Encoding.UTF8,
-                    context.Request.ContentType
-                    ??
                     "application/json");
 
+            request.Content.Headers.ContentType =
+                new System.Net.Http.Headers.MediaTypeHeaderValue(
+                    "application/json");
+
+            _logger.LogInformation(
+                "UPSTREAM CONTENT TYPE => {ContentType}",
+                request.Content.Headers.ContentType);
+
+            _logger.LogInformation(
+                "UPSTREAM CONTENT LENGTH => {Length}",
+                request.Content.Headers.ContentLength);
         }
 
-
+        // ============================================================
+        // HEADERS
+        // ============================================================
 
         foreach (var header in context.Request.Headers)
         {
-
             if (
                 header.Key.Equals(
                     "Host",
                     StringComparison.OrdinalIgnoreCase)
-                ||
-                header.Key.Equals(
+
+                || header.Key.Equals(
                     "Content-Length",
                     StringComparison.OrdinalIgnoreCase)
-                ||
-                header.Key.Equals(
+
+                || header.Key.Equals(
                     "Transfer-Encoding",
                     StringComparison.OrdinalIgnoreCase)
-                ||
-                header.Key.Equals(
+
+                || header.Key.Equals(
                     "Content-Type",
+                    StringComparison.OrdinalIgnoreCase)
+
+                || header.Key.Equals(
+                    "Accept",
                     StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-
-
             request.Headers.TryAddWithoutValidation(
                 header.Key,
                 header.Value.ToArray());
-
         }
 
-
+        // ------------------------------------------------------------
+        // Explicit upstream Accept
+        // ------------------------------------------------------------
 
         request.Headers.Accept.Clear();
-
 
         request.Headers.Accept.ParseAdd(
             "application/json");
 
-
         request.Headers.Accept.ParseAdd(
             "text/event-stream");
-
-
 
         _logger.LogInformation(
             "Proxy request created {Method} {Uri}",
             request.Method,
             request.RequestUri);
 
-
-
         return request;
-
     }
 
-
-
-
-    private string InjectSystemPrompt(
+    private string PrepareChatCompletionRequest(
         string json,
         string modelOverride)
     {
         try
         {
-
-            using var document =
-                JsonDocument.Parse(json);
-
-
-
-            var root =
-                document.RootElement;
-
-
-
-            if (!root.TryGetProperty(
-                    "messages",
-                    out var messagesElement))
-            {
-                return json;
-            }
-
-
-
             var request =
                 JsonSerializer.Deserialize<
                     Dictionary<string, JsonElement>>(json)
-                ??
-                new();
+                ?? new();
 
+            // --------------------------------------------------------
+            // Disable Qwen thinking
+            // --------------------------------------------------------
 
-
-            var messages =
-                JsonSerializer.Deserialize<
-                    List<Dictionary<string, JsonElement>>>(
-                        messagesElement.GetRawText())
-                ??
-                new();
-
-
-
-            bool hasDataPdAISystem =
-                messages.Any(
-                    m =>
-                        m.TryGetValue(
-                            "role",
-                            out var role)
-                        &&
-                        role.GetString() == "system"
-                        &&
-                        m.TryGetValue(
-                            "content",
-                            out var content)
-                        &&
-                        content.GetString()
-                        ?.Contains(
-                            "DataPdAI Gateway",
-                            StringComparison.OrdinalIgnoreCase)
-                        == true);
-
-
-
-            if (!hasDataPdAISystem)
-            {
-
-                var systemMessage =
-                    new Dictionary<string, JsonElement>
-                    {
-                        ["role"] =
-                            JsonDocument.Parse(
-                                "\"system\"")
-                            .RootElement,
-
-
-                        ["content"] =
-                            JsonDocument.Parse(
-                                JsonSerializer.Serialize(
-                                    DataPdAISystemPrompt))
+            var thinkingSettings =
+                new Dictionary<string, JsonElement>
+                {
+                    ["enable_thinking"] =
+                        JsonDocument.Parse("false")
                             .RootElement
-                    };
+                };
 
-
-
-                messages.Insert(
-                    0,
-                    systemMessage);
-
-            }
-
-
-
-            request["messages"] =
+            request["chat_template_kwargs"] =
                 JsonDocument.Parse(
-                    JsonSerializer.Serialize(messages))
+                    JsonSerializer.Serialize(
+                        thinkingSettings))
                 .RootElement;
 
-
+            // --------------------------------------------------------
+            // Force model from ModelRouter
+            // --------------------------------------------------------
 
             if (!string.IsNullOrWhiteSpace(modelOverride))
             {
-
                 request["model"] =
                     JsonDocument.Parse(
-                        JsonSerializer.Serialize(modelOverride))
-                    .RootElement;
-
-
+                        JsonSerializer.Serialize(
+                            modelOverride))
+                        .RootElement;
 
                 _logger.LogInformation(
                     "Model rewritten => {Model}",
                     modelOverride);
-
             }
 
+            var result =
+                JsonSerializer.Serialize(request);
 
+            _logger.LogInformation(
+                "Chat completion request prepared successfully.");
 
-            return JsonSerializer.Serialize(request);
-
+            return result;
         }
         catch (Exception ex)
         {
-
             _logger.LogError(
                 ex,
                 "Failed to transform OpenAI request body");
 
-
             return json;
-
         }
     }
 }
