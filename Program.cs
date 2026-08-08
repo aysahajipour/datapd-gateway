@@ -103,7 +103,7 @@ builder.Services.AddSwaggerGen();
 
 builder.Services.AddDbContext<GatewayDbContext>(options =>
 {
-    options.UseNpgsql(
+    options.UseSqlServer(
         builder.Configuration
         .GetConnectionString("GatewayDatabase"));
 });
