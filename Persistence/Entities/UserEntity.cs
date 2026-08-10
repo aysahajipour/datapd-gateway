@@ -1,4 +1,4 @@
-﻿namespace DataPdAI.Gateway.Persistence.Entities;
+namespace DataPdAI.Gateway.Persistence.Entities;
 
 public sealed class UserEntity
 {
@@ -10,12 +10,16 @@ public sealed class UserEntity
     public string Name { get; set; }
         = string.Empty;
 
+    public string PasswordHash { get; set; }
+        = string.Empty;
+
     public DateTime CreatedAt { get; set; }
         = DateTime.UtcNow;
 
+    public DateTime? LastLogin { get; set; }
+
     public bool IsActive { get; set; }
         = true;
-
 
     public ICollection<ApiKeyEntity> ApiKeys { get; set; }
         = new List<ApiKeyEntity>();
