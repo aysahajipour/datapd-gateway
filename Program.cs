@@ -156,36 +156,31 @@ builder.Services.AddAuthorization();
 builder.Services.AddEndpointsApiExplorer();
 
 // ==================================================
-// Swagger (Development only — registered always for DI;
-// middleware gated below)
+// Swagger
 // ==================================================
 
-if (builder.Environment.IsDevelopment())
+builder.Services.AddSwaggerGen(options =>
 {
-    builder.Services.AddSwaggerGen(options =>
-    {
-        options.AddSecurityDefinition(
-            "Bearer",
-            new Microsoft.OpenApi.OpenApiSecurityScheme
-            {
-                Name = "Authorization",
-                Type = Microsoft.OpenApi.SecuritySchemeType.Http,
-                Scheme = "bearer",
-                BearerFormat = "JWT",
-                In = Microsoft.OpenApi.ParameterLocation.Header,
-                Description = "Enter your JWT token. Example: Bearer {token}"
-            });
+    options.AddSecurityDefinition(
+        "Bearer",
+        new Microsoft.OpenApi.OpenApiSecurityScheme
+        {
+            Name = "Authorization",
+            Type = Microsoft.OpenApi.SecuritySchemeType.Http,
+            Scheme = "bearer",
+            BearerFormat = "JWT",
+            In = Microsoft.OpenApi.ParameterLocation.Header,
+            Description = "Enter your JWT token. Example: Bearer {token}"
+        });
 
-        options.AddSecurityRequirement(document =>
-            new Microsoft.OpenApi.OpenApiSecurityRequirement
-            {
-                [new Microsoft.OpenApi.OpenApiSecuritySchemeReference(
-                    "Bearer",
-                    document)] = new List<string>()
-            });
-    });
-}
-
+    options.AddSecurityRequirement(document =>
+        new Microsoft.OpenApi.OpenApiSecurityRequirement
+        {
+            [new Microsoft.OpenApi.OpenApiSecuritySchemeReference(
+                "Bearer",
+                document)] = new List<string>()
+        });
+});
 // ==================================================
 // Database
 // ==================================================
@@ -398,12 +393,16 @@ app.Services
 
 app.UseExceptionHandler();
 
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    app.UseSwaggerUI();
-}
+app.UseSwagger();
 
+app.UseSwaggerUI(options =>
+{
+    options.SwaggerEndpoint(
+        "/swagger/v1/swagger.json",
+        "DataPdAI Gateway API v1");
+
+    options.RoutePrefix = "swagger";
+});
 app.UseSerilogRequestLogging();
 
 app.UseCors();
