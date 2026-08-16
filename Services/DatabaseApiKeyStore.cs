@@ -1,41 +1,43 @@
-﻿using DataPdAI.Gateway.Interfaces;
+﻿using DataPdAI.Gateway.Configuration;
+using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Models;
-using DataPdAI.Gateway.Persistence.Repositories;
+using Microsoft.Extensions.Options;
 
 namespace DataPdAI.Gateway.Services;
 
 public sealed class DatabaseApiKeyStore : IApiKeyStore
 {
     private readonly IApiKeyRepository _repository;
-
+    private readonly ApiKeyOptions _options;
 
     public DatabaseApiKeyStore(
-        IApiKeyRepository repository)
+        IApiKeyRepository repository,
+        IOptions<ApiKeyOptions> options)
     {
         _repository = repository;
+        _options = options.Value;
     }
-
-
 
     public async Task<ApiKey?> GetAsync(
         string key,
         CancellationToken cancellationToken = default)
     {
+        var hash = ApiKeyHasher.ComputeHash(key);
 
         var entity =
             await _repository.GetByHashAsync(
-                key,
+                hash,
                 cancellationToken);
-
-
 
         if (entity == null)
         {
             return null;
         }
 
-
-
+        var allowedModels =
+            _options.DefaultAllowedModels?.Count > 0
+                ? _options.DefaultAllowedModels.ToList()
+                : new List<string>();
 
         return new ApiKey
         {
@@ -43,7 +45,7 @@ public sealed class DatabaseApiKeyStore : IApiKeyStore
 
             Name = entity.Name,
 
-            Key = key,
+            Key = string.Empty,
 
             Owner =
                 entity.User != null
@@ -56,13 +58,7 @@ public sealed class DatabaseApiKeyStore : IApiKeyStore
             CreatedAt =
                 entity.CreatedAt,
 
-
-            AllowedModels =
-            {
-                "Qwen/Qwen2.5-3B-Instruct-AWQ",
-                "Qwen/Qwen2.5-1.5B-Instruct"
-            },
-
+            AllowedModels = allowedModels,
 
             RequestsPerMinute = 60,
 
@@ -71,11 +67,6 @@ public sealed class DatabaseApiKeyStore : IApiKeyStore
             Role = "Standard"
         };
     }
-
-
-
-
-
 
     public Task<IReadOnlyList<ApiKey>> GetAllAsync(
         CancellationToken cancellationToken = default)
@@ -86,13 +77,6 @@ public sealed class DatabaseApiKeyStore : IApiKeyStore
         return Task.FromResult(result);
     }
 
-
-
-
-
-
-
-
     public Task AddAsync(
         ApiKey apiKey,
         CancellationToken cancellationToken = default)
@@ -100,13 +84,6 @@ public sealed class DatabaseApiKeyStore : IApiKeyStore
         throw new NotImplementedException(
             "API Key creation will be implemented with Admin Panel.");
     }
-
-
-
-
-
-
-
 
     public Task UpdateAsync(
         ApiKey apiKey,
@@ -116,13 +93,6 @@ public sealed class DatabaseApiKeyStore : IApiKeyStore
             "API Key update will be implemented with Admin Panel.");
     }
 
-
-
-
-
-
-
-
     public Task DeleteAsync(
         Guid id,
         CancellationToken cancellationToken = default)
@@ -130,4 +100,5 @@ public sealed class DatabaseApiKeyStore : IApiKeyStore
         throw new NotImplementedException(
             "API Key deletion will be implemented with Admin Panel.");
     }
+
 }

@@ -9,22 +9,23 @@ namespace DataPdAI.Gateway.Services;
 
 public class NodeManager : INodeManager
 {
-    private const string DefaultModel = "Qwen/Qwen3-4B-AWQ";
-
     private readonly ConcurrentDictionary<string, GpuNode> _nodes =
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly string _defaultModel;
 
     public IReadOnlyList<GpuNode> Nodes =>
         _nodes.Values.ToList();
 
     public NodeManager(
         IOptions<ClusterOptions> clusterOptions,
+        IOptions<GatewayOptions> gatewayOptions,
         INodeFactory nodeFactory,
         IServiceScopeFactory scopeFactory)
     {
         _scopeFactory = scopeFactory;
+        _defaultModel = gatewayOptions.Value.DefaultModel ?? string.Empty;
 
         Console.WriteLine(
             $"Cluster nodes from config: {clusterOptions.Value.Nodes.Count}");
@@ -88,7 +89,7 @@ public class NodeManager : INodeManager
 
                 // Temporary:
                 // Currently running only this model.
-                CurrentModel = DefaultModel
+                CurrentModel = _defaultModel
             };
 
             // If EF loaded the related Models navigation,

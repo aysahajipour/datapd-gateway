@@ -44,11 +44,20 @@ public sealed class JwtService
                 user.Email)
         };
 
+        var durationMinutes =
+            _configuration.GetValue(
+                "Jwt:DurationInMinutes",
+                15);
+
+        if (durationMinutes <= 0)
+            durationMinutes = 15;
+
         var token = new JwtSecurityToken(
             issuer: _configuration["Jwt:Issuer"],
             audience: _configuration["Jwt:Audience"],
             claims: claims,
-            expires: DateTime.UtcNow.AddDays(7),
+            notBefore: DateTime.UtcNow,
+            expires: DateTime.UtcNow.AddMinutes(durationMinutes),
             signingCredentials: credentials);
 
         return new JwtSecurityTokenHandler()

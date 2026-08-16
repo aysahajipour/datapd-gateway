@@ -11,6 +11,12 @@ public sealed class ApiKeyOptions
 
     public List<ApiClient> Clients { get; set; }
         = new();
+
+
+    /// <summary>
+    /// Models allowed for DB-backed API keys when no per-key allow-list exists.
+    /// </summary>
+    public List<string> DefaultAllowedModels { get; set; } = new();
 }
 
 

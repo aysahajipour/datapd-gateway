@@ -1,9 +1,9 @@
-﻿using DataPdAI.Gateway.Interfaces;
-using Microsoft.AspNetCore.Mvc;
+﻿using System.Security.Claims;
+using DataPdAI.Gateway.Interfaces;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 
 namespace DataPdAI.Gateway.Controllers;
-
 
 [Authorize]
 [ApiController]
@@ -13,17 +13,18 @@ public class AdminController : ControllerBase
     private readonly IAdminService _adminService;
     private readonly INodeMonitoringService _nodes;
     private readonly IUsageAnalyticsService _analytics;
-
-
+    private readonly IApiKeyService _apiKeyService;
 
     public AdminController(
-    IUsageAnalyticsService analytics,
-    INodeMonitoringService nodes,
-    IAdminService adminService)
+        IUsageAnalyticsService analytics,
+        INodeMonitoringService nodes,
+        IAdminService adminService,
+        IApiKeyService apiKeyService)
     {
         _analytics = analytics;
         _nodes = nodes;
         _adminService = adminService;
+        _apiKeyService = apiKeyService;
     }
 
 
@@ -175,4 +176,39 @@ public class AdminController : ControllerBase
 
         return Ok(result);
     }
+
+    /// <summary>
+    /// Creates a new API key for service-to-service access (e.g. Chatbot → Gateway).
+    /// The raw key is returned once and never stored.
+    /// </summary>
+    [HttpPost("api-keys")]
+    public async Task<IActionResult> CreateApiKey(
+        [FromBody] CreateApiKeyRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userIdValue = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!Guid.TryParse(userIdValue, out var userId))
+            return Unauthorized();
+
+        var name = string.IsNullOrWhiteSpace(request?.Name)
+            ? "default"
+            : request.Name.Trim();
+
+        var rawKey = await _apiKeyService.CreateAsync(
+            userId,
+            name,
+            cancellationToken);
+
+        return Ok(new
+        {
+            name,
+            apiKey = rawKey,
+            message = "Store this API key securely. It will not be shown again."
+        });
+    }
+}
+
+public sealed class CreateApiKeyRequest
+{
+    public string? Name { get; set; }
 }

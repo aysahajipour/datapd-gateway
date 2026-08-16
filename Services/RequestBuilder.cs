@@ -68,10 +68,6 @@ public class RequestBuilder : IRequestBuilder
                 "REQUEST BODY LENGTH => {Length}",
                 body.Length);
 
-            _logger.LogInformation(
-                "REQUEST BODY BEFORE FORWARD => {Body}",
-                body);
-
             if (string.IsNullOrWhiteSpace(body))
             {
                 throw new InvalidOperationException(
@@ -90,8 +86,10 @@ public class RequestBuilder : IRequestBuilder
                     modelOverride);
 
                 _logger.LogInformation(
-                    "REQUEST BODY AFTER PREPARE => {Body}",
-                    body);
+                    "Chat completion prepared Model={Model} BodyLength={Length} RequestId={RequestId}",
+                    modelOverride,
+                    body.Length,
+                    context.TraceIdentifier);
             }
 
             // --------------------------------------------------------
@@ -123,29 +121,8 @@ public class RequestBuilder : IRequestBuilder
 
         foreach (var header in context.Request.Headers)
         {
-            if (
-                header.Key.Equals(
-                    "Host",
-                    StringComparison.OrdinalIgnoreCase)
-
-                || header.Key.Equals(
-                    "Content-Length",
-                    StringComparison.OrdinalIgnoreCase)
-
-                || header.Key.Equals(
-                    "Transfer-Encoding",
-                    StringComparison.OrdinalIgnoreCase)
-
-                || header.Key.Equals(
-                    "Content-Type",
-                    StringComparison.OrdinalIgnoreCase)
-
-                || header.Key.Equals(
-                    "Accept",
-                    StringComparison.OrdinalIgnoreCase))
-            {
+            if (IsHopByHopOrSensitive(header.Key))
                 continue;
-            }
 
             request.Headers.TryAddWithoutValidation(
                 header.Key,
@@ -183,23 +160,24 @@ public class RequestBuilder : IRequestBuilder
                     Dictionary<string, JsonElement>>(json)
                 ?? new();
 
-            // --------------------------------------------------------
-            // Disable Qwen thinking
-            // --------------------------------------------------------
+            // Qwen-only: disable thinking mode when the routed model is Qwen.
+            if (!string.IsNullOrWhiteSpace(modelOverride) &&
+                modelOverride.Contains("qwen", StringComparison.OrdinalIgnoreCase))
+            {
+                var thinkingSettings =
+                    new Dictionary<string, JsonElement>
+                    {
+                        ["enable_thinking"] =
+                            JsonDocument.Parse("false")
+                                .RootElement
+                    };
 
-            var thinkingSettings =
-                new Dictionary<string, JsonElement>
-                {
-                    ["enable_thinking"] =
-                        JsonDocument.Parse("false")
-                            .RootElement
-                };
-
-            request["chat_template_kwargs"] =
-                JsonDocument.Parse(
-                    JsonSerializer.Serialize(
-                        thinkingSettings))
-                .RootElement;
+                request["chat_template_kwargs"] =
+                    JsonDocument.Parse(
+                        JsonSerializer.Serialize(
+                            thinkingSettings))
+                    .RootElement;
+            }
 
             // --------------------------------------------------------
             // Force model from ModelRouter
@@ -234,5 +212,18 @@ public class RequestBuilder : IRequestBuilder
 
             return json;
         }
+    }
+
+    private static bool IsHopByHopOrSensitive(string header)
+    {
+        return header.Equals("Host", StringComparison.OrdinalIgnoreCase)
+            || header.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)
+            || header.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase)
+            || header.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)
+            || header.Equals("Accept", StringComparison.OrdinalIgnoreCase)
+            || header.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
+            || header.Equals("Cookie", StringComparison.OrdinalIgnoreCase)
+            || header.Equals("X-API-Key", StringComparison.OrdinalIgnoreCase)
+            || header.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase);
     }
 }

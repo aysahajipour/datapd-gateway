@@ -12,9 +12,21 @@ public class GatewayOptions
 
     public string LoadBalancingStrategy { get; set; } = "LeastBusy";
 
+    /// <summary>
+    /// Fallback model name when a node has no active Model row.
+    /// Keep this aligned with seed / ApiKey:DefaultAllowedModels.
+    /// </summary>
+    public string DefaultModel { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Local vLLM / inference base URL used when seeding the default GPU node.
+    /// Docker hosts should set this to http://host.docker.internal:8000.
+    /// </summary>
+    public string InferenceNodeUrl { get; set; } = "http://localhost:8000";
+
     public bool EnableRequestLogging { get; set; } = true;
 
-    public bool EnableMetrics { get; set; } = true;
+    public bool EnableMetrics { get; set; } = false;
 }
 
 

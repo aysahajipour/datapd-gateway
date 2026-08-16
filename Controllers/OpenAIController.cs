@@ -35,6 +35,7 @@ public class OpenAIController : ControllerBase
         CancellationToken cancellationToken)
     {
         HttpContext.Items["Model"] = request.Model;
+        HttpContext.Items["IsStreaming"] = request.Stream;
 
         HttpResponseMessage? upstream = null;
 
@@ -63,12 +64,10 @@ public class OpenAIController : ControllerBase
                 new System.Text.Json.JsonSerializerOptions
                 {
                     PropertyNamingPolicy =
-                        System.Text.Json.JsonNamingPolicy.CamelCase
+                        System.Text.Json.JsonNamingPolicy.CamelCase,
+                    DefaultIgnoreCondition =
+                        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
                 });
-
-            _logger.LogInformation(
-                "REBUILT REQUEST BODY => {Body}",
-                rebuiltBody);
 
             /*
              * Replace the consumed request body with a fresh stream.
@@ -89,8 +88,11 @@ public class OpenAIController : ControllerBase
             Request.Body.Position = 0;
 
             _logger.LogInformation(
-                "REQUEST BODY RESTORED => {Length} bytes",
-                bodyBytes.Length);
+                "OpenAI request accepted Model={Model} Stream={Stream} BodyLength={Length} RequestId={RequestId}",
+                request.Model,
+                request.Stream,
+                bodyBytes.Length,
+                HttpContext.TraceIdentifier);
 
             /*
              * Forward to GatewayService.

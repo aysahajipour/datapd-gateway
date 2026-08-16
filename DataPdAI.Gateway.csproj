@@ -34,4 +34,11 @@
     <Folder Include="Tests\MockNodes\" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Remove="DataPdAI.Gateway.Tests/**" />
+    <Content Remove="DataPdAI.Gateway.Tests/**" />
+    <EmbeddedResource Remove="DataPdAI.Gateway.Tests/**" />
+    <None Remove="DataPdAI.Gateway.Tests/**" />
+  </ItemGroup>
+
 </Project>

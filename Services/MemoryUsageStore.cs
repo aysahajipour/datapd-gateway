@@ -9,23 +9,10 @@ public sealed class MemoryUsageStore : IUsageStore
     private readonly ConcurrentBag<UsageRecord> _records = new();
 
     public Task AddAsync(
-    UsageRecord record,
-    CancellationToken cancellationToken = default)
+        UsageRecord record,
+        CancellationToken cancellationToken = default)
     {
-        Console.WriteLine(
-            "====== USAGE STORE ADD ======");
-
-        Console.WriteLine(
-            $"Model: {record.Model}");
-
-        Console.WriteLine(
-            $"Tokens: {record.TotalTokens}");
-
         _records.Add(record);
-
-        Console.WriteLine(
-            $"Count: {_records.Count}");
-
         return Task.CompletedTask;
     }
 
@@ -57,5 +44,114 @@ public sealed class MemoryUsageStore : IUsageStore
         }
 
         return Task.CompletedTask;
+    }
+
+    public Task<int> CountAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(_records.Count);
+    }
+
+    public Task<long> SumTotalTokensAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(
+            _records.Sum(x => (long)x.TotalTokens));
+    }
+
+    public Task<double> AverageLatencyMsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (_records.IsEmpty)
+        {
+            return Task.FromResult(0d);
+        }
+
+        return Task.FromResult(
+            _records.Average(x => x.LatencyMs));
+    }
+
+    public Task<int> CountByStatusAsync(
+        bool successful,
+        CancellationToken cancellationToken = default)
+    {
+        var count = successful
+            ? _records.Count(x => x.StatusCode == 200)
+            : _records.Count(x => x.StatusCode != 200);
+
+        return Task.FromResult(count);
+    }
+
+    public Task<IReadOnlyList<UsageRecord>> GetRecentAsync(
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        if (limit <= 0)
+        {
+            return Task.FromResult<IReadOnlyList<UsageRecord>>(
+                Array.Empty<UsageRecord>());
+        }
+
+        return Task.FromResult<IReadOnlyList<UsageRecord>>(
+            _records
+                .OrderByDescending(x => x.Timestamp)
+                .Take(limit)
+                .ToList());
+    }
+
+    public Task<IReadOnlyList<UsageAggregateByModel>> GetAggregatesByModelAsync(
+        CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<UsageAggregateByModel> result =
+            _records
+                .GroupBy(x => x.Model)
+                .Select(x => new UsageAggregateByModel
+                {
+                    Model = x.Key,
+                    Requests = x.Count(),
+                    TotalTokens = x.Sum(r => (long)r.TotalTokens),
+                    AverageLatencyMs = x.Average(r => r.LatencyMs)
+                })
+                .OrderByDescending(x => x.Requests)
+                .ToList();
+
+        return Task.FromResult(result);
+    }
+
+    public Task<IReadOnlyList<UsageAggregateByNode>> GetAggregatesByNodeAsync(
+        CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<UsageAggregateByNode> result =
+            _records
+                .GroupBy(x => x.Node)
+                .Select(x => new UsageAggregateByNode
+                {
+                    Node = x.Key,
+                    Requests = x.Count(),
+                    Successful = x.Count(r => r.StatusCode == 200),
+                    Failed = x.Count(r => r.StatusCode != 200),
+                    AverageLatencyMs = x.Average(r => r.LatencyMs)
+                })
+                .ToList();
+
+        return Task.FromResult(result);
+    }
+
+    public Task<IReadOnlyList<UsageAggregateByDay>> GetDailyAggregatesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<UsageAggregateByDay> result =
+            _records
+                .GroupBy(x => x.Timestamp.Date)
+                .Select(x => new UsageAggregateByDay
+                {
+                    Date = x.Key,
+                    Requests = x.Count(),
+                    Tokens = x.Sum(r => (long)r.TotalTokens)
+                })
+                .OrderBy(x => x.Date)
+                .ToList();
+
+        return Task.FromResult(result);
     }
 }

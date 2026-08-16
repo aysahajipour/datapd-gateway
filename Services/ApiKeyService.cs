@@ -1,6 +1,4 @@
-﻿using System.Security.Cryptography;
-using System.Text;
-using DataPdAI.Gateway.Interfaces;
+﻿using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Persistence.Entities;
 
 namespace DataPdAI.Gateway.Services;
@@ -28,7 +26,7 @@ public sealed class ApiKeyService : IApiKeyService
             Id = Guid.NewGuid(),
             UserId = userId,
             Name = name,
-            KeyHash = ComputeHash(apiKey),
+            KeyHash = ApiKeyHasher.ComputeHash(apiKey),
             CreatedAt = DateTime.UtcNow,
             IsActive = true
         };
@@ -45,7 +43,7 @@ public sealed class ApiKeyService : IApiKeyService
         CancellationToken cancellationToken = default)
     {
         var hash =
-            ComputeHash(apiKey);
+            ApiKeyHasher.ComputeHash(apiKey);
 
         var entity =
             await _repository.GetByHashAsync(
@@ -86,12 +84,4 @@ public sealed class ApiKeyService : IApiKeyService
             cancellationToken);
     }
 
-    private static string ComputeHash(string value)
-    {
-        var bytes =
-            SHA256.HashData(
-                Encoding.UTF8.GetBytes(value));
-
-        return Convert.ToHexString(bytes);
-    }
 }

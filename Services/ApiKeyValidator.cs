@@ -22,9 +22,11 @@ public sealed class ApiKeyValidator : IApiKeyValidator
             return null;
         }
 
+        var hash = ApiKeyHasher.ComputeHash(apiKey);
+
         var entity =
             await _repository.GetByHashAsync(
-                apiKey,
+                hash,
                 cancellationToken);
 
         if (entity == null)
@@ -45,4 +47,5 @@ public sealed class ApiKeyValidator : IApiKeyValidator
 
         return entity;
     }
+
 }

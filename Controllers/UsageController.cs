@@ -1,9 +1,11 @@
 ﻿using DataPdAI.Gateway.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DataPdAI.Gateway.Controllers;
 
 
+[Authorize]
 [ApiController]
 [Route("admin/usage")]
 public sealed class UsageController : ControllerBase

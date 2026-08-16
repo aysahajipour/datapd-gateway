@@ -18,6 +18,8 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true);
+
 // ==================================================
 // Serilog
 // ==================================================
@@ -61,28 +63,60 @@ builder.Services.Configure<ApiKeyOptions>(
 
 builder.Services.AddProblemDetails();
 
+var corsOrigins =
+    builder.Configuration
+        .GetSection("Cors:AllowedOrigins")
+        .Get<string[]>()
+    ?? Array.Empty<string>();
+
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
-        policy
-            .AllowAnyOrigin()
-            .AllowAnyHeader()
-            .AllowAnyMethod();
+        if (corsOrigins.Length > 0)
+        {
+            policy
+                .WithOrigins(corsOrigins)
+                .AllowAnyHeader()
+                .AllowAnyMethod();
+        }
+        else if (builder.Environment.IsDevelopment())
+        {
+            policy
+                .WithOrigins(
+                    "http://localhost:3000",
+                    "http://localhost:5173",
+                    "http://127.0.0.1:3000",
+                    "http://127.0.0.1:5173")
+                .AllowAnyHeader()
+                .AllowAnyMethod();
+        }
+        else
+        {
+            // Production with no configured origins: deny cross-origin by default.
+            policy
+                .SetIsOriginAllowed(_ => false)
+                .AllowAnyHeader()
+                .AllowAnyMethod();
+        }
     });
 });
 
 builder.Services.AddControllers();
 
+var jwtKey = builder.Configuration["Jwt:Key"];
+
+if (string.IsNullOrWhiteSpace(jwtKey))
+{
+    throw new InvalidOperationException(
+        "Jwt:Key is missing or empty. Set Jwt:Key via environment variables " +
+        "or a local secrets file (see appsettings.Example.json).");
+}
+
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
-        var jwtKey = builder.Configuration["Jwt:Key"];
-
-        if (string.IsNullOrWhiteSpace(jwtKey))
-            throw new InvalidOperationException("JWT key is not configured.");
-
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuerSigningKey = true,
@@ -98,6 +132,23 @@ builder.Services
             ValidateLifetime = true,
             ClockSkew = TimeSpan.FromSeconds(30)
         };
+
+        // Inference clients send API keys via Bearer/X-API-Key. Those are not JWTs.
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var header = context.Request.Headers.Authorization.ToString();
+                if (header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                {
+                    var token = header["Bearer ".Length..].Trim();
+                    if (token.Count(c => c == '.') != 2)
+                        context.NoResult();
+                }
+
+                return Task.CompletedTask;
+            }
+        };
     });
 
 builder.Services.AddAuthorization();
@@ -105,31 +156,35 @@ builder.Services.AddAuthorization();
 builder.Services.AddEndpointsApiExplorer();
 
 // ==================================================
-// Swagger
+// Swagger (Development only — registered always for DI;
+// middleware gated below)
 // ==================================================
 
-builder.Services.AddSwaggerGen(options =>
+if (builder.Environment.IsDevelopment())
 {
-    options.AddSecurityDefinition(
-        "Bearer",
-        new Microsoft.OpenApi.OpenApiSecurityScheme
-        {
-            Name = "Authorization",
-            Type = Microsoft.OpenApi.SecuritySchemeType.Http,
-            Scheme = "bearer",
-            BearerFormat = "JWT",
-            In = Microsoft.OpenApi.ParameterLocation.Header,
-            Description = "Enter your JWT token. Example: Bearer {token}"
-        });
+    builder.Services.AddSwaggerGen(options =>
+    {
+        options.AddSecurityDefinition(
+            "Bearer",
+            new Microsoft.OpenApi.OpenApiSecurityScheme
+            {
+                Name = "Authorization",
+                Type = Microsoft.OpenApi.SecuritySchemeType.Http,
+                Scheme = "bearer",
+                BearerFormat = "JWT",
+                In = Microsoft.OpenApi.ParameterLocation.Header,
+                Description = "Enter your JWT token. Example: Bearer {token}"
+            });
 
-    options.AddSecurityRequirement(document =>
-        new Microsoft.OpenApi.OpenApiSecurityRequirement
-        {
-            [new Microsoft.OpenApi.OpenApiSecuritySchemeReference(
-                "Bearer",
-                document)] = new List<string>()
-        });
-});
+        options.AddSecurityRequirement(document =>
+            new Microsoft.OpenApi.OpenApiSecurityRequirement
+            {
+                [new Microsoft.OpenApi.OpenApiSecuritySchemeReference(
+                    "Bearer",
+                    document)] = new List<string>()
+            });
+    });
+}
 
 // ==================================================
 // Database
@@ -148,13 +203,15 @@ builder.Services.AddDbContext<GatewayDbContext>(options =>
 
 builder.Services.AddHttpClient("NodeClient", client =>
 {
-    client.Timeout = TimeSpan.FromSeconds(30);
+    var healthTimeout = builder.Configuration.GetValue("Gateway:HealthCheckIntervalSeconds", 5);
+    client.Timeout = TimeSpan.FromSeconds(Math.Clamp(healthTimeout, 5, 30));
 });
 
 builder.Services.AddHttpClient<IRequestProxy, RequestProxy>(
     client =>
     {
-        client.Timeout = TimeSpan.FromMinutes(5);
+        var timeout = builder.Configuration.GetValue("Gateway:RequestTimeoutSeconds", 120);
+        client.Timeout = TimeSpan.FromSeconds(Math.Max(30, timeout));
     });
 
 // ==================================================
@@ -182,8 +239,6 @@ builder.Services.AddScoped<IApiKeyService, ApiKeyService>();
 builder.Services.AddScoped<IGpuNodeRepository, GpuNodeRepository>();
 
 builder.Services.AddScoped<IModelRegistry, ModelRegistry>();
-
-// Temporary memory api key store
 
 builder.Services.AddScoped<
     IApiKeyStore,
@@ -321,7 +376,9 @@ using (var scope = app.Services.CreateScope())
         scope.ServiceProvider
             .GetRequiredService<GatewayDbContext>();
 
-    await DatabaseSeeder.SeedAsync(dbContext);
+    await DatabaseSeeder.SeedAsync(
+        dbContext,
+        scope.ServiceProvider.GetRequiredService<IConfiguration>());
 
     var nodeManager =
         scope.ServiceProvider
@@ -341,9 +398,11 @@ app.Services
 
 app.UseExceptionHandler();
 
-app.UseSwagger();
-
-app.UseSwaggerUI();
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 
 app.UseSerilogRequestLogging();
 
@@ -375,6 +434,12 @@ app.UseAuthorization();
 
 app.MapControllers();
 
-app.MapMetrics();
+var enableMetrics = builder.Configuration.GetValue("Gateway:EnableMetrics", false);
+if (enableMetrics)
+{
+    // Prometheus scrape endpoint. Keep off unless explicitly enabled;
+    // restrict by network when turned on.
+    app.MapMetrics();
+}
 
 app.Run();

@@ -1,0 +1,15 @@
+bin/
+obj/
+.git/
+.vs/
+.idea/
+*.user
+Tests/
+DataPdAI.Gateway.Tests/
+*.sln
+*.slnx
+*.md
+appsettings.Development.json
+appsettings.Local.json
+**/.env
+TestResults/

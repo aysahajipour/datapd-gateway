@@ -50,43 +50,10 @@ public sealed class MemoryApiKeyStore : IApiKeyStore
                 apiKey.AllowedModels.Add(model);
             }
 
-
-            _keys.TryAdd(
-                apiKey.Key,
-                apiKey);
-        }
-
-
-        // fallback for development
-        if (_keys.IsEmpty)
-        {
-            var apiKey = new ApiKey
+            if (!string.IsNullOrWhiteSpace(apiKey.Key))
             {
-                Id = Guid.NewGuid(),
-
-                Name = "Development",
-
-                Owner = "Local",
-
-                Key = "test-key",
-
-                Role = "Administrator",
-
-                Enabled = true,
-
-                RequestsPerMinute = 1000,
-
-                TokensPerMinute = 1_000_000
-            };
-
-
-            apiKey.AllowedModels.Add(
-                "Qwen/Qwen2.5-3B-Instruct-AWQ");
-
-
-            _keys.TryAdd(
-                apiKey.Key,
-                apiKey);
+                _keys.TryAdd(apiKey.Key, apiKey);
+            }
         }
     }
 
