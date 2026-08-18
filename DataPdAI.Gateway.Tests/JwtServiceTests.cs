@@ -4,6 +4,8 @@ using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Persistence.Entities;
 using DataPdAI.Gateway.Services;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 
 namespace DataPdAI.Gateway.Tests;
 
@@ -115,6 +117,20 @@ public sealed class JwtServiceTests
         JwtKeyValidator.Validate("DEV_ONLY_CHANGE_ME_32CHARS_MINIMUM_KEY!!", isDevelopment: true);
     }
 
+    [Fact]
+    public void GenerateToken_RejectsProductionPlaceholder()
+    {
+        var configuration = CreateConfiguration("DEV_ONLY_CHANGE_ME_32CHARS_MINIMUM_KEY!!");
+        var service = new JwtService(configuration, new ProductionHostEnvironment());
+
+        Assert.Throws<InvalidOperationException>(
+            () => service.GenerateToken(new UserEntity
+            {
+                Id = Guid.NewGuid(),
+                Email = "user@example.com"
+            }));
+    }
+
     private static IConfiguration CreateConfiguration(string key) =>
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -125,4 +141,12 @@ public sealed class JwtServiceTests
                 ["Jwt:DurationInMinutes"] = "15"
             })
             .Build();
+}
+
+internal sealed class ProductionHostEnvironment : IHostEnvironment
+{
+    public string EnvironmentName { get; set; } = Environments.Production;
+    public string ApplicationName { get; set; } = "DataPdAI.Gateway.Tests";
+    public string ContentRootPath { get; set; } = ".";
+    public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
 }

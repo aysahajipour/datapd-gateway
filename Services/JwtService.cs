@@ -10,17 +10,21 @@ namespace DataPdAI.Gateway.Services;
 public sealed class JwtService
 {
     private readonly IConfiguration _configuration;
+    private readonly IHostEnvironment? _environment;
 
-    public JwtService(IConfiguration configuration)
+    public JwtService(
+        IConfiguration configuration,
+        IHostEnvironment? environment = null)
     {
         _configuration = configuration;
+        _environment = environment;
     }
 
     public string GenerateToken(UserEntity user)
     {
         var key = JwtKeyValidator.Validate(
             _configuration["Jwt:Key"],
-            isDevelopment: true);
+            IsDevelopment());
 
         var securityKey = new SymmetricSecurityKey(
             Encoding.UTF8.GetBytes(key));
@@ -74,5 +78,20 @@ public sealed class JwtService
 
         return new JwtSecurityTokenHandler()
             .WriteToken(token);
+    }
+
+    private bool IsDevelopment()
+    {
+        if (_environment is not null)
+            return _environment.IsDevelopment();
+
+        var name =
+            _configuration["ASPNETCORE_ENVIRONMENT"]
+            ?? Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
+
+        return string.Equals(
+            name,
+            Environments.Development,
+            StringComparison.OrdinalIgnoreCase);
     }
 }

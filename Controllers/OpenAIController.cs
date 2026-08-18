@@ -180,15 +180,40 @@ public class OpenAIController : ControllerBase
 
             return new EmptyResult();
         }
-        catch (OperationCanceledException)
-        {
-            _logger.LogInformation(
-                "Client disconnected during OpenAI request");
+            catch (GatewayException ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "OpenAI proxy rejected RequestId={RequestId} Status={Status}",
+                    HttpContext.TraceIdentifier,
+                    ex.StatusCode);
 
-            return new EmptyResult();
-        }
-        catch (Exception ex)
-        {
+                if (!Response.HasStarted)
+                {
+                    return StatusCode(
+                        ex.StatusCode,
+                        new OpenAIErrorResponse
+                        {
+                            Error = new OpenAIError
+                            {
+                                Message = ex.Message,
+                                Type = ex.ErrorType,
+                                Code = ex.ErrorCode
+                            }
+                        });
+                }
+
+                return new EmptyResult();
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation(
+                    "Client disconnected during OpenAI request");
+
+                return new EmptyResult();
+            }
+            catch (Exception ex)
+            {
             _logger.LogError(
                 ex,
                 "OpenAI proxy failed");
