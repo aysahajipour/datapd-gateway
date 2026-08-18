@@ -1,4 +1,5 @@
 ﻿using DataPdAI.Gateway.Interfaces;
+using DataPdAI.Gateway.Models;
 
 namespace DataPdAI.Gateway.Middleware;
 
@@ -20,13 +21,18 @@ public sealed class RateLimitMiddleware
         IRateLimiter rateLimiter)
     {
 
-        var apiKey =
+        // ApiKeyAuthenticationMiddleware stores the authenticated client model.
+        // If absent, treat as anonymous bucket.
+        var apiClient =
             context.Items.TryGetValue(
-                "ApiKey",
-                out var key)
+                "ApiClient",
+                out var clientObj)
+                ? clientObj as ApiKey
+                : null;
 
-                ? key?.ToString() ?? "anonymous"
-
+        var apiKey =
+            apiClient != null
+                ? $"client:{apiClient.Id:N}"
                 : "anonymous";
 
 

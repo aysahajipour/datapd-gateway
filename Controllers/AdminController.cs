@@ -1,11 +1,12 @@
 ﻿using System.Security.Claims;
+using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DataPdAI.Gateway.Controllers;
 
-[Authorize]
+[Authorize(Roles = SecurityOptions.AdminRole)]
 [ApiController]
 [Route("api/admin")]
 public class AdminController : ControllerBase
@@ -186,6 +187,14 @@ public class AdminController : ControllerBase
         [FromBody] CreateApiKeyRequest request,
         CancellationToken cancellationToken)
     {
+        if (User.Identity?.IsAuthenticated != true)
+            return Unauthorized();
+
+        // Explicit guard for unit-testability (framework authorization still applies).
+        var role = User.FindFirstValue(ClaimTypes.Role);
+        if (!string.Equals(role, SecurityOptions.AdminRole, StringComparison.Ordinal))
+            return Forbid();
+
         var userIdValue = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (!Guid.TryParse(userIdValue, out var userId))
             return Unauthorized();

@@ -21,6 +21,15 @@ public sealed class UserEntity
     public bool IsActive { get; set; }
         = true;
 
+    public string? PhoneNumber { get; set; }
+
+    public bool PhoneVerified { get; set; }
+
+    public string? GoogleSubjectId { get; set; }
+
     public ICollection<ApiKeyEntity> ApiKeys { get; set; }
         = new List<ApiKeyEntity>();
+
+    public ICollection<OtpCodeEntity> OtpCodes { get; set; }
+        = new List<OtpCodeEntity>();
 }

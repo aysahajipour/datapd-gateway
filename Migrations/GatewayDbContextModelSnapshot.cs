@@ -157,6 +157,52 @@ namespace DataPdAI.Gateway.Migrations
                     b.ToTable("Models", (string)null);
                 });
 
+            modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.OtpCodeEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("MaxAttempts")
+                        .HasColumnType("int");
+
+                    b.Property<string>("PhoneNumber")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("UsedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("PhoneNumber", "CreatedAt");
+
+                    b.ToTable("OtpCodes", (string)null);
+                });
+
             modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.ProviderEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -272,6 +318,10 @@ namespace DataPdAI.Gateway.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("GoogleSubjectId")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
@@ -288,12 +338,27 @@ namespace DataPdAI.Gateway.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<string>("PhoneNumber")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<bool>("PhoneVerified")
+                        .HasColumnType("bit");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Email")
                         .IsUnique();
 
+                    b.HasIndex("GoogleSubjectId")
+                        .IsUnique()
+                        .HasFilter("[GoogleSubjectId] IS NOT NULL");
+
                     b.HasIndex("IsActive");
+
+                    b.HasIndex("PhoneNumber")
+                        .IsUnique()
+                        .HasFilter("[PhoneNumber] IS NOT NULL");
 
                     b.ToTable("Users", (string)null);
                 });
@@ -326,6 +391,16 @@ namespace DataPdAI.Gateway.Migrations
                     b.Navigation("ProviderEntity");
                 });
 
+            modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.OtpCodeEntity", b =>
+                {
+                    b.HasOne("DataPdAI.Gateway.Persistence.Entities.UserEntity", "User")
+                        .WithMany("OtpCodes")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.UsageRecordEntity", b =>
                 {
                     b.HasOne("DataPdAI.Gateway.Persistence.Entities.ApiKeyEntity", "ApiKey")
@@ -354,6 +429,8 @@ namespace DataPdAI.Gateway.Migrations
             modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.UserEntity", b =>
                 {
                     b.Navigation("ApiKeys");
+
+                    b.Navigation("OtpCodes");
                 });
 #pragma warning restore 612, 618
         }

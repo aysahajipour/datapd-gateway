@@ -1,6 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Persistence.Entities;
 using Microsoft.IdentityModel.Tokens;
 
@@ -17,10 +18,9 @@ public sealed class JwtService
 
     public string GenerateToken(UserEntity user)
     {
-        var key = _configuration["Jwt:Key"];
-
-        if (string.IsNullOrWhiteSpace(key))
-            throw new InvalidOperationException("JWT key is not configured.");
+        var key = JwtKeyValidator.Validate(
+            _configuration["Jwt:Key"],
+            isDevelopment: true);
 
         var securityKey = new SymmetricSecurityKey(
             Encoding.UTF8.GetBytes(key));
@@ -42,7 +42,19 @@ public sealed class JwtService
             new Claim(
                 ClaimTypes.Email,
                 user.Email)
-        };
+        }
+        .Concat(string.Equals(
+                user.Email,
+                SecurityOptions.SystemAdminEmail,
+                StringComparison.OrdinalIgnoreCase)
+            ? new[]
+            {
+                new Claim(
+                    ClaimTypes.Role,
+                    SecurityOptions.AdminRole)
+            }
+            : Array.Empty<Claim>())
+        .ToArray();
 
         var durationMinutes =
             _configuration.GetValue(

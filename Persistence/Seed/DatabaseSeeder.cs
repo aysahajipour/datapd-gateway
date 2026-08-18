@@ -7,12 +7,13 @@ namespace DataPdAI.Gateway.Persistence.Seed;
 
 public static class DatabaseSeeder
 {
+    public static Task MigrateAsync(GatewayDbContext context) =>
+        context.Database.MigrateAsync();
+
     public static async Task SeedAsync(
         GatewayDbContext context,
         IConfiguration configuration)
     {
-        await context.Database.MigrateAsync();
-
         var defaultModel = configuration["Gateway:DefaultModel"]?.Trim();
         var nodeUrl = configuration["Gateway:InferenceNodeUrl"]?.Trim();
         if (string.IsNullOrWhiteSpace(nodeUrl))
@@ -107,7 +108,7 @@ public static class DatabaseSeeder
                 Name = "Gateway System",
                 PasswordHash = BCryptLib.HashPassword(Guid.NewGuid().ToString("N")),
                 CreatedAt = DateTime.UtcNow,
-                IsActive = true
+                    IsActive = true
             };
 
             context.Users.Add(systemUser);

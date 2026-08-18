@@ -45,12 +45,28 @@ public sealed class AuthService
             throw new InvalidOperationException(
                 "A user with this email already exists.");
 
+        string? phone = null;
+        if (!string.IsNullOrWhiteSpace(request.PhoneNumber))
+        {
+            if (!PhoneNormalizer.TryNormalize(request.PhoneNumber, out phone))
+                throw new ArgumentException("Invalid phone number.");
+
+            var phoneTaken = await _context.Users
+                .AnyAsync(x => x.PhoneNumber == phone);
+
+            if (phoneTaken)
+                throw new InvalidOperationException(
+                    "This phone number is already registered.");
+        }
+
         var user = new UserEntity
         {
             Id = Guid.NewGuid(),
             Email = email,
             Name = name,
             PasswordHash = BCryptLib.HashPassword(request.Password),
+            PhoneNumber = phone,
+            PhoneVerified = false,
             CreatedAt = DateTime.UtcNow,
             IsActive = true
         };

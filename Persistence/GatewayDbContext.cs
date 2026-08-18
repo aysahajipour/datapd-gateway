@@ -21,6 +21,9 @@ public sealed class GatewayDbContext : DbContext
     public DbSet<UserEntity> Users
         => Set<UserEntity>();
 
+    public DbSet<OtpCodeEntity> OtpCodes
+        => Set<OtpCodeEntity>();
+
 
     public DbSet<ApiKeyEntity> ApiKeys
         => Set<ApiKeyEntity>();
@@ -40,6 +43,8 @@ public sealed class GatewayDbContext : DbContext
         modelBuilder.ApplyConfigurationsFromAssembly(
             typeof(GatewayDbContext).Assembly);
         modelBuilder.ApplyConfiguration(new UserConfiguration());
+
+        modelBuilder.ApplyConfiguration(new OtpCodeConfiguration());
 
         modelBuilder.ApplyConfiguration(new ApiKeyConfiguration());
 

@@ -57,6 +57,23 @@ builder.Services.Configure<RateLimitOptions>(
 builder.Services.Configure<ApiKeyOptions>(
     builder.Configuration.GetSection("ApiKey"));
 
+builder.Services.Configure<SmsOptions>(
+    builder.Configuration.GetSection(SmsOptions.SectionName));
+
+builder.Services.Configure<OtpOptions>(
+    builder.Configuration.GetSection(OtpOptions.SectionName));
+
+builder.Services.Configure<GoogleAuthenticationOptions>(
+    builder.Configuration.GetSection(GoogleAuthenticationOptions.SectionName));
+
+builder.Services.Configure<SwaggerOptions>(
+    builder.Configuration.GetSection(SwaggerOptions.SectionName));
+
+var swaggerOptions = builder.Configuration
+    .GetSection(SwaggerOptions.SectionName)
+    .Get<SwaggerOptions>()
+    ?? new SwaggerOptions();
+
 // ==================================================
 // ASP.NET Core
 // ==================================================
@@ -104,14 +121,9 @@ builder.Services.AddCors(options =>
 
 builder.Services.AddControllers();
 
-var jwtKey = builder.Configuration["Jwt:Key"];
-
-if (string.IsNullOrWhiteSpace(jwtKey))
-{
-    throw new InvalidOperationException(
-        "Jwt:Key is missing or empty. Set Jwt:Key via environment variables " +
-        "or a local secrets file (see appsettings.Example.json).");
-}
+var jwtKey = JwtKeyValidator.Validate(
+    builder.Configuration["Jwt:Key"],
+    builder.Environment.IsDevelopment());
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -149,7 +161,8 @@ builder.Services
                 return Task.CompletedTask;
             }
         };
-    });
+    })
+    .AddConfiguredGoogleAuthentication(builder.Configuration);
 
 builder.Services.AddAuthorization();
 
@@ -209,6 +222,28 @@ builder.Services.AddHttpClient<IRequestProxy, RequestProxy>(
         client.Timeout = TimeSpan.FromSeconds(Math.Max(30, timeout));
     });
 
+builder.Services.AddHttpClient<ISmsService, SmsIrService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(15);
+});
+
+builder.Services.AddSingleton<IDevelopmentOtpStore, InMemoryDevelopmentOtpStore>();
+
+var otpDeliveryProvider = builder.Configuration.GetValue("Otp:DeliveryProvider", "Development");
+if (builder.Environment.IsDevelopment())
+{
+    builder.Services.AddScoped<IOtpDeliveryService, DevelopmentOtpDeliveryService>();
+}
+else if (string.Equals(otpDeliveryProvider, "SmsIr", StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddScoped<IOtpDeliveryService, SmsIrOtpDeliveryService>();
+}
+else
+{
+    throw new InvalidOperationException(
+        "Invalid OTP delivery provider configuration. In non-Development environments, Otp:DeliveryProvider must be 'SmsIr'.");
+}
+
 // ==================================================
 // Gateway Core
 // ==================================================
@@ -216,6 +251,8 @@ builder.Services.AddHttpClient<IRequestProxy, RequestProxy>(
 builder.Services.AddScoped<IGatewayService, GatewayService>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<JwtService>();
+builder.Services.AddScoped<IOtpService, OtpService>();
+builder.Services.AddScoped<IGoogleAuthService, GoogleAuthService>();
 
 builder.Services.AddScoped<IUsageStore, UsageRepository>();
 
@@ -393,16 +430,23 @@ app.Services
 
 app.UseExceptionHandler();
 
-app.UseSwagger();
+var swaggerEnabled =
+    swaggerOptions.IsEnabledForEnvironment(
+        builder.Environment.IsDevelopment());
 
-app.UseSwaggerUI(options =>
+if (swaggerEnabled)
 {
-    options.SwaggerEndpoint(
-        "/swagger/v1/swagger.json",
-        "DataPdAI Gateway API v1");
+    app.UseSwagger();
 
-    options.RoutePrefix = "swagger";
-});
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint(
+            "/swagger/v1/swagger.json",
+            "DataPdAI Gateway API v1");
+
+        options.RoutePrefix = "swagger";
+    });
+}
 app.UseSerilogRequestLogging();
 
 app.UseCors();
