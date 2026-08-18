@@ -174,6 +174,8 @@ builder.Services.AddEndpointsApiExplorer();
 
 builder.Services.AddSwaggerGen(options =>
 {
+    options.SchemaFilter<DataPdAI.Gateway.Services.SwaggerSchemaFilter>();
+
     options.AddSecurityDefinition(
         "Bearer",
         new Microsoft.OpenApi.OpenApiSecurityScheme
