@@ -40,11 +40,22 @@ public sealed class ConfigurationSafetyTests
     }
 
     [Fact]
-    public void Swagger_RemainsDisabled_ForProductionEvenWhenEnabledInConfig()
+    public void Swagger_IsEnabled_ForProductionWhenEnabledInConfig()
     {
         var options = new SwaggerOptions
         {
             Enabled = true
+        };
+
+        Assert.True(options.IsEnabledForEnvironment(isDevelopment: false));
+    }
+
+    [Fact]
+    public void Swagger_RemainsDisabled_WhenDisabledInProduction()
+    {
+        var options = new SwaggerOptions
+        {
+            Enabled = false
         };
 
         Assert.False(options.IsEnabledForEnvironment(isDevelopment: false));

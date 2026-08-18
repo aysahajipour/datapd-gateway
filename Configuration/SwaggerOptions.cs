@@ -7,5 +7,5 @@ public sealed class SwaggerOptions
     public bool Enabled { get; set; }
 
     public bool IsEnabledForEnvironment(bool isDevelopment) =>
-        isDevelopment && Enabled;
+        Enabled;
 }
