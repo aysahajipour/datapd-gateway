@@ -73,6 +73,38 @@ public static class DatabaseSeeder
                 .FirstOrDefaultAsync(
                     x => x.Name == "Qwen/Qwen3-4B-AWQ");
 
+        var servedModel =
+            await context.Models
+                .FirstOrDefaultAsync(
+                    x => x.Name == "Qwen/Qwen2.5-3B-Instruct-AWQ");
+
+        if (servedModel == null)
+        {
+            Console.WriteLine("Insert served vLLM model...");
+
+            servedModel = new ModelEntity
+            {
+                Id = Guid.NewGuid(),
+                Name = "Qwen/Qwen2.5-3B-Instruct-AWQ",
+                Provider = "vLLM",
+                ContextWindow = 8192,
+                MaxTokens = 4096,
+                SupportsStreaming = true,
+                IsActive = true,
+                GpuNodeId = gpuNode.Id
+            };
+
+            context.Models.Add(servedModel);
+        }
+        else
+        {
+            servedModel.GpuNodeId = gpuNode.Id;
+            servedModel.Provider = "vLLM";
+            servedModel.ContextWindow = 8192;
+            servedModel.MaxTokens = 4096;
+            servedModel.SupportsStreaming = true;
+            servedModel.IsActive = true;
+        }
 
         if (model == null)
         {

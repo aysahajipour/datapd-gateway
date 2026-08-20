@@ -1,133 +1,64 @@
 ﻿using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Models;
-using DataPdAI.Gateway.Persistence.Repositories;
 
 namespace DataPdAI.Gateway.Services;
 
 public sealed class DatabaseApiKeyStore : IApiKeyStore
 {
-    private readonly IApiKeyRepository _repository;
+    private readonly IApiKeyService _apiKeys;
 
-
-    public DatabaseApiKeyStore(
-        IApiKeyRepository repository)
+    public DatabaseApiKeyStore(IApiKeyService apiKeys)
     {
-        _repository = repository;
+        _apiKeys = apiKeys;
     }
-
-
 
     public async Task<ApiKey?> GetAsync(
         string key,
         CancellationToken cancellationToken = default)
     {
-
-        var entity =
-            await _repository.GetByHashAsync(
-                key,
-                cancellationToken);
-
-
-
-        if (entity == null)
-        {
+        var entity = await _apiKeys.ValidateAsync(key, cancellationToken);
+        if (entity is null)
             return null;
-        }
-
-
-
 
         return new ApiKey
         {
             Id = entity.Id,
-
             Name = entity.Name,
-
-            Key = key,
-
-            Owner =
-                entity.User != null
-                    ? entity.User.Name
-                    : string.Empty,
-
-            Enabled =
-                entity.IsActive,
-
-            CreatedAt =
-                entity.CreatedAt,
-
-
-            AllowedModels =
-            {
-                "Qwen/Qwen2.5-3B-Instruct-AWQ",
-                "Qwen/Qwen2.5-1.5B-Instruct"
-            },
-
-
+            // Never keep plaintext secret on the runtime client object.
+            Key = string.Empty,
+            Owner = entity.User?.Email ?? string.Empty,
+            Enabled = entity.IsActive,
+            CreatedAt = entity.CreatedAt,
+            ExpiresAt = entity.ExpiresAt,
+            AllowedModels = ApiKeyService.ParseModels(entity.AllowedModelsJson).ToList(),
             RequestsPerMinute = 60,
-
             TokensPerMinute = 60000,
-
             Role = "Standard"
         };
     }
 
-
-
-
-
-
     public Task<IReadOnlyList<ApiKey>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
-        IReadOnlyList<ApiKey> result =
-            Array.Empty<ApiKey>();
-
+        IReadOnlyList<ApiKey> result = Array.Empty<ApiKey>();
         return Task.FromResult(result);
     }
 
-
-
-
-
-
-
-
     public Task AddAsync(
         ApiKey apiKey,
-        CancellationToken cancellationToken = default)
-    {
-        throw new NotImplementedException(
-            "API Key creation will be implemented with Admin Panel.");
-    }
-
-
-
-
-
-
-
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(
+            "Use IApiKeyService.CreateAsync for API key creation.");
 
     public Task UpdateAsync(
         ApiKey apiKey,
-        CancellationToken cancellationToken = default)
-    {
-        throw new NotImplementedException(
-            "API Key update will be implemented with Admin Panel.");
-    }
-
-
-
-
-
-
-
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(
+            "Use IApiKeyService.UpdateAsync for API key updates.");
 
     public Task DeleteAsync(
         Guid id,
-        CancellationToken cancellationToken = default)
-    {
-        throw new NotImplementedException(
-            "API Key deletion will be implemented with Admin Panel.");
-    }
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(
+            "Use IApiKeyService.RevokeAsync for API key revocation.");
 }

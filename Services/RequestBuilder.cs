@@ -64,13 +64,9 @@ public class RequestBuilder : IRequestBuilder
                 context.Request.Body.Position = 0;
             }
 
-            _logger.LogInformation(
-                "REQUEST BODY LENGTH => {Length}",
+            _logger.LogDebug(
+                "Request body length {Length}",
                 body.Length);
-
-            _logger.LogInformation(
-                "REQUEST BODY BEFORE FORWARD => {Body}",
-                body);
 
             if (string.IsNullOrWhiteSpace(body))
             {
@@ -89,9 +85,8 @@ public class RequestBuilder : IRequestBuilder
                     body,
                     modelOverride);
 
-                _logger.LogInformation(
-                    "REQUEST BODY AFTER PREPARE => {Body}",
-                    body);
+                _logger.LogDebug(
+                    "Chat completion request prepared.");
             }
 
             // --------------------------------------------------------
@@ -119,33 +114,14 @@ public class RequestBuilder : IRequestBuilder
 
         // ============================================================
         // HEADERS
+        // Client authentication terminates at the Gateway.
+        // Never forward client credentials to vLLM.
         // ============================================================
 
         foreach (var header in context.Request.Headers)
         {
-            if (
-                header.Key.Equals(
-                    "Host",
-                    StringComparison.OrdinalIgnoreCase)
-
-                || header.Key.Equals(
-                    "Content-Length",
-                    StringComparison.OrdinalIgnoreCase)
-
-                || header.Key.Equals(
-                    "Transfer-Encoding",
-                    StringComparison.OrdinalIgnoreCase)
-
-                || header.Key.Equals(
-                    "Content-Type",
-                    StringComparison.OrdinalIgnoreCase)
-
-                || header.Key.Equals(
-                    "Accept",
-                    StringComparison.OrdinalIgnoreCase))
-            {
+            if (!ShouldForwardClientHeader(header.Key))
                 continue;
-            }
 
             request.Headers.TryAddWithoutValidation(
                 header.Key,
@@ -170,6 +146,49 @@ public class RequestBuilder : IRequestBuilder
             request.RequestUri);
 
         return request;
+    }
+
+    /// <summary>
+    /// Returns false for hop-by-hop headers and any client authentication
+    /// credentials that must not be sent to inference upstreams.
+    /// </summary>
+    public static bool ShouldForwardClientHeader(string headerName)
+    {
+        if (string.IsNullOrWhiteSpace(headerName))
+            return false;
+
+        // Hop-by-hop / connection-specific
+        if (headerName.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Connection", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Keep-Alive", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Proxy-Authenticate", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("TE", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Trailer", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Upgrade", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Content-Type", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Accept", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Client / Gateway authentication credentials
+        if (headerName.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("X-API-Key", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("X-Api-Key", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Api-Key", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("API-Key", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("X-Auth-Token", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ||
+            headerName.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private string PrepareChatCompletionRequest(

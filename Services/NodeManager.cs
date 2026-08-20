@@ -9,7 +9,7 @@ namespace DataPdAI.Gateway.Services;
 
 public class NodeManager : INodeManager
 {
-    private const string DefaultModel = "Qwen/Qwen3-4B-AWQ";
+    private const string DefaultModel = "Qwen/Qwen2.5-3B-Instruct-AWQ";
 
     private readonly ConcurrentDictionary<string, GpuNode> _nodes =
         new(StringComparer.OrdinalIgnoreCase);
@@ -71,10 +71,17 @@ public class NodeManager : INodeManager
 
         foreach (var entity in entities)
         {
+            if (!IsSafeNodeBaseUrl(entity.BaseUrl))
+            {
+                Console.WriteLine(
+                    $"Skipping node '{entity.Name}' because BaseUrl is invalid or unsupported.");
+                continue;
+            }
+
             var gpuNode = new GpuNode
             {
                 Name = entity.Name,
-                BaseUrl = entity.BaseUrl,
+                BaseUrl = entity.BaseUrl.TrimEnd('/'),
                 Priority = entity.Priority,
                 Weight = entity.Weight,
                 CurrentLoad = entity.CurrentLoad,
@@ -95,6 +102,13 @@ public class NodeManager : INodeManager
             // prefer the active model from the database.
             var activeModel =
                 entity.Models?
+                    .FirstOrDefault(m =>
+                        m.IsActive &&
+                        string.Equals(
+                            m.Name,
+                            DefaultModel,
+                            StringComparison.OrdinalIgnoreCase))
+                ?? entity.Models?
                     .FirstOrDefault(m => m.IsActive);
 
             if (activeModel != null &&
@@ -127,18 +141,6 @@ public class NodeManager : INodeManager
 
     public IReadOnlyList<GpuNode> GetHealthyNodes()
     {
-        foreach (var node in _nodes.Values)
-        {
-            Console.WriteLine(
-                $"HEALTH DEBUG => " +
-                $"{node.Name} | " +
-                $"Healthy={node.IsHealthy} | " +
-                $"Model={node.CurrentModel} | " +
-                $"Active={node.ActiveRequests} | " +
-                $"Max={node.MaxConcurrentRequests} | " +
-                $"Circuit={node.CircuitState}");
-        }
-
         return _nodes.Values
             .Where(node =>
                 node.IsHealthy &&
@@ -159,14 +161,6 @@ public class NodeManager : INodeManager
 
     public bool IsAvailable(GpuNode node)
     {
-        Console.WriteLine(
-            $"ISAVAILABLE DEBUG => " +
-            $"{node.Name} | " +
-            $"Healthy={node.IsHealthy} | " +
-            $"Circuit={node.CircuitState} | " +
-            $"Max={node.MaxConcurrentRequests} | " +
-            $"Active={node.ActiveRequests}");
-
         var healthy =
             node.IsHealthy;
 
@@ -180,22 +174,11 @@ public class NodeManager : INodeManager
             node.ActiveRequests <
             node.MaxConcurrentRequests;
 
-        var available =
+        return
             healthy &&
             circuitClosed &&
             hasCapacity &&
             belowLimit;
-
-        Console.WriteLine(
-            $"ISAVAILABLE RESULT => " +
-            $"{node.Name} | " +
-            $"Healthy={healthy} | " +
-            $"CircuitClosed={circuitClosed} | " +
-            $"HasCapacity={hasCapacity} | " +
-            $"BelowLimit={belowLimit} | " +
-            $"AVAILABLE={available}");
-
-        return available;
     }
 
     public void UpdateHealth(
@@ -222,13 +205,6 @@ public class NodeManager : INodeManager
             node.LastHealthCheck =
                 checkedAt;
         }
-
-        Console.WriteLine(
-            $"HEALTH UPDATE => " +
-            $"{node.Name} | " +
-            $"Healthy={node.IsHealthy} | " +
-            $"Latency={node.AverageLatency}ms | " +
-            $"Model={node.CurrentModel}");
     }
 
     public void ReportSuccess(
@@ -286,12 +262,6 @@ public class NodeManager : INodeManager
         }
 
         node.IncrementActiveRequests();
-
-        Console.WriteLine(
-            $"ACTIVE REQUEST +1 => " +
-            $"{node.Name} | " +
-            $"Active={node.ActiveRequests} | " +
-            $"Max={node.MaxConcurrentRequests}");
     }
 
     public void DecrementActiveRequests(
@@ -305,12 +275,6 @@ public class NodeManager : INodeManager
         }
 
         node.DecrementActiveRequests();
-
-        Console.WriteLine(
-            $"ACTIVE REQUEST -1 => " +
-            $"{node.Name} | " +
-            $"Active={node.ActiveRequests} | " +
-            $"Max={node.MaxConcurrentRequests}");
     }
 
     public void UpdateLatency(
@@ -365,5 +329,22 @@ public class NodeManager : INodeManager
             node.QueueLength =
                 queueLength;
         }
+    }
+
+    public static bool IsSafeNodeBaseUrl(string? baseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            return false;
+
+        if (!Uri.TryCreate(baseUrl.Trim(), UriKind.Absolute, out var uri))
+            return false;
+
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            return false;
+
+        if (!string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Fragment))
+            return false;
+
+        return true;
     }
 }

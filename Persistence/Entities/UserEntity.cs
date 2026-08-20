@@ -21,6 +21,8 @@ public sealed class UserEntity
     public bool IsActive { get; set; }
         = true;
 
+    public string? GoogleSubjectId { get; set; }
+
     public ICollection<ApiKeyEntity> ApiKeys { get; set; }
         = new List<ApiKeyEntity>();
 }

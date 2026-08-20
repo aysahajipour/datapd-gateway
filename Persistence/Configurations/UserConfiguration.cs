@@ -33,8 +33,15 @@ public sealed class UserConfiguration
         builder.Property(x => x.IsActive)
             .IsRequired();
 
+        builder.Property(x => x.GoogleSubjectId)
+            .HasMaxLength(255);
+
         builder.HasIndex(x => x.Email)
             .IsUnique();
+
+        builder.HasIndex(x => x.GoogleSubjectId)
+            .IsUnique()
+            .HasFilter("[GoogleSubjectId] IS NOT NULL");
 
         builder.HasIndex(x => x.IsActive);
     }

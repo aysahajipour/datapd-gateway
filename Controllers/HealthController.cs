@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using DataPdAI.Gateway.Interfaces;
+using Microsoft.AspNetCore.Mvc;
 
 namespace DataPdAI.Gateway.Controllers;
 
@@ -6,14 +7,46 @@ namespace DataPdAI.Gateway.Controllers;
 [Route("health")]
 public class HealthController : ControllerBase
 {
-    [HttpGet]
-    public IActionResult Get()
+    private readonly INodeManager _nodeManager;
+    private readonly IHealthService _healthService;
+
+    public HealthController(
+        INodeManager nodeManager,
+        IHealthService healthService)
     {
-        return new JsonResult(new
+        _nodeManager = nodeManager;
+        _healthService = healthService;
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Get(CancellationToken cancellationToken)
+    {
+        var nodes = _nodeManager.GetAllNodes();
+
+        foreach (var node in nodes)
         {
-            status = "healthy",
+            await _healthService.CheckNodeAsync(node, cancellationToken);
+        }
+
+        var healthy = _nodeManager.GetHealthyNodes();
+        var isHealthy = healthy.Count > 0;
+
+        var payload = new
+        {
+            status = isHealthy ? "healthy" : "unhealthy",
             service = "DataPdAI.Gateway",
-            timestamp = DateTime.UtcNow
-        });
+            timestamp = DateTime.UtcNow,
+            nodes = nodes.Select(n => new
+            {
+                n.Name,
+                n.IsHealthy,
+                n.CurrentModel
+            })
+        };
+
+        if (!isHealthy)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, payload);
+
+        return Ok(payload);
     }
 }

@@ -18,6 +18,8 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true);
+
 // ==================================================
 // Serilog
 // ==================================================
@@ -55,20 +57,71 @@ builder.Services.Configure<RateLimitOptions>(
 builder.Services.Configure<ApiKeyOptions>(
     builder.Configuration.GetSection("ApiKey"));
 
+builder.Services.Configure<GoogleAuthenticationOptions>(
+    builder.Configuration.GetSection(GoogleAuthenticationOptions.SectionName));
+
+builder.Services.Configure<SecurityOptions>(
+    builder.Configuration.GetSection(SecurityOptions.SectionName));
+
+builder.Services.Configure<SwaggerOptions>(
+    builder.Configuration.GetSection(SwaggerOptions.SectionName));
+
+var swaggerOptions = builder.Configuration
+    .GetSection(SwaggerOptions.SectionName)
+    .Get<SwaggerOptions>()
+    ?? new SwaggerOptions();
+
 // ==================================================
 // ASP.NET Core
 // ==================================================
 
-builder.Services.AddProblemDetails();
+builder.Services.AddProblemDetails(options =>
+{
+    options.CustomizeProblemDetails = context =>
+    {
+        if (!builder.Environment.IsDevelopment())
+        {
+            context.ProblemDetails.Detail = null;
+            context.ProblemDetails.Instance = null;
+        }
+    };
+});
+
+var corsOrigins =
+    builder.Configuration
+        .GetSection("Cors:AllowedOrigins")
+        .Get<string[]>()
+    ?? Array.Empty<string>();
 
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
-        policy
-            .AllowAnyOrigin()
-            .AllowAnyHeader()
-            .AllowAnyMethod();
+        if (corsOrigins.Length > 0)
+        {
+            policy
+                .WithOrigins(corsOrigins)
+                .AllowAnyHeader()
+                .AllowAnyMethod();
+        }
+        else if (builder.Environment.IsDevelopment())
+        {
+            policy
+                .WithOrigins(
+                    "http://localhost:3000",
+                    "http://localhost:5173",
+                    "http://127.0.0.1:3000",
+                    "http://127.0.0.1:5173")
+                .AllowAnyHeader()
+                .AllowAnyMethod();
+        }
+        else
+        {
+            policy
+                .SetIsOriginAllowed(_ => false)
+                .AllowAnyHeader()
+                .AllowAnyMethod();
+        }
     });
 });
 
@@ -98,7 +151,8 @@ builder.Services
             ValidateLifetime = true,
             ClockSkew = TimeSpan.FromSeconds(30)
         };
-    });
+    })
+    .AddConfiguredGoogleAuthentication(builder.Configuration);
 
 builder.Services.AddAuthorization();
 
@@ -164,6 +218,7 @@ builder.Services.AddHttpClient<IRequestProxy, RequestProxy>(
 builder.Services.AddScoped<IGatewayService, GatewayService>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<JwtService>();
+builder.Services.AddScoped<IGoogleAuthService, GoogleAuthService>();
 
 builder.Services.AddScoped<IUsageStore, UsageRepository>();
 
@@ -341,9 +396,11 @@ app.Services
 
 app.UseExceptionHandler();
 
-app.UseSwagger();
-
-app.UseSwaggerUI();
+if (swaggerOptions.Enabled || app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 
 app.UseSerilogRequestLogging();
 

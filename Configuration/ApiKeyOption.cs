@@ -5,11 +5,12 @@ public sealed class ApiKeyOptions
 {
     public const string SectionName = "ApiKey";
 
-
     public bool Enabled { get; set; } = true;
 
-
     public List<ApiClient> Clients { get; set; }
+        = new();
+
+    public List<string> DefaultAllowedModels { get; set; }
         = new();
 }
 

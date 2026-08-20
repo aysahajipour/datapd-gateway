@@ -1,11 +1,13 @@
-﻿using DataPdAI.Gateway.Interfaces;
-using Microsoft.AspNetCore.Mvc;
+﻿using DataPdAI.Gateway.Configuration;
+using DataPdAI.Gateway.Contracts.Admin;
+using DataPdAI.Gateway.Interfaces;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 
 namespace DataPdAI.Gateway.Controllers;
 
 
-[Authorize]
+[Authorize(Roles = SecurityOptions.AdminRole)]
 [ApiController]
 [Route("api/admin")]
 public class AdminController : ControllerBase
@@ -13,27 +15,19 @@ public class AdminController : ControllerBase
     private readonly IAdminService _adminService;
     private readonly INodeMonitoringService _nodes;
     private readonly IUsageAnalyticsService _analytics;
-
-
+    private readonly IApiKeyService _apiKeys;
 
     public AdminController(
-    IUsageAnalyticsService analytics,
-    INodeMonitoringService nodes,
-    IAdminService adminService)
+        IUsageAnalyticsService analytics,
+        INodeMonitoringService nodes,
+        IAdminService adminService,
+        IApiKeyService apiKeys)
     {
         _analytics = analytics;
         _nodes = nodes;
         _adminService = adminService;
+        _apiKeys = apiKeys;
     }
-
-
-
-
-
-    // ==================================================
-    // Usage Analytics
-    // ==================================================
-
 
     [HttpGet("usage/summary")]
     public async Task<IActionResult> Summary(
@@ -45,11 +39,6 @@ public class AdminController : ControllerBase
 
         return Ok(result);
     }
-
-
-
-
-
 
     [HttpGet("usage/recent")]
     public async Task<IActionResult> Recent(
@@ -64,11 +53,6 @@ public class AdminController : ControllerBase
         return Ok(result);
     }
 
-
-
-
-
-
     [HttpGet("usage/models")]
     public async Task<IActionResult> UsageByModels(
         CancellationToken cancellationToken)
@@ -79,11 +63,6 @@ public class AdminController : ControllerBase
 
         return Ok(result);
     }
-
-
-
-
-
 
     [HttpGet("usage/nodes")]
     public async Task<IActionResult> UsageByNodes(
@@ -96,11 +75,6 @@ public class AdminController : ControllerBase
         return Ok(result);
     }
 
-
-
-
-
-
     [HttpGet("usage/daily")]
     public async Task<IActionResult> DailyUsage(
         CancellationToken cancellationToken)
@@ -112,15 +86,91 @@ public class AdminController : ControllerBase
         return Ok(result);
     }
 
+    [HttpPost("api-keys")]
+    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> CreateApiKey(
+        [FromBody] CreateApiKeyRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var created = await _apiKeys.CreateAsync(request, cancellationToken);
+            return CreatedAtAction(
+                nameof(GetApiKey),
+                new { id = created.Id },
+                created);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
 
+    [HttpGet("api-keys/{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetApiKey(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var key = await _apiKeys.GetAsync(id, cancellationToken);
+        if (key is null)
+            return NotFound(new { error = "API key not found." });
 
+        return Ok(key);
+    }
 
+    [HttpGet("api-keys")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ListApiKeys(
+        [FromQuery] Guid userId,
+        CancellationToken cancellationToken)
+    {
+        if (userId == Guid.Empty)
+            return BadRequest(new { error = "userId is required." });
 
+        var keys = await _apiKeys.ListByUserAsync(userId, cancellationToken);
+        return Ok(keys);
+    }
 
-    // ==================================================
-    // Node Monitoring
-    // ==================================================
+    [HttpPut("api-keys/{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateApiKey(
+        Guid id,
+        [FromBody] UpdateApiKeyRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var updated = await _apiKeys.UpdateAsync(id, request, cancellationToken);
+            if (updated is null)
+                return NotFound(new { error = "API key not found." });
 
+            return Ok(updated);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    [HttpDelete("api-keys/{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RevokeApiKey(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var revoked = await _apiKeys.RevokeAsync(id, cancellationToken);
+        if (!revoked)
+            return NotFound(new { error = "API key not found." });
+
+        return NoContent();
+    }
 
     [HttpGet("nodes")]
     public IActionResult GetNodes()
@@ -129,24 +179,12 @@ public class AdminController : ControllerBase
             _nodes.GetAll());
     }
 
-
-
-
-
-
-
     [HttpGet("nodes/healthy")]
     public IActionResult GetHealthyNodes()
     {
         return Ok(
             _nodes.GetHealthy());
     }
-
-
-
-
-
-
 
     [HttpGet("nodes/{name}")]
     public IActionResult GetNode(
@@ -155,14 +193,12 @@ public class AdminController : ControllerBase
         var node =
             _nodes.Get(name);
 
-
         if (node == null)
             return NotFound(
                 new
                 {
                     message = "Node not found"
                 });
-
 
         return Ok(node);
     }

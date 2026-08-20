@@ -66,9 +66,10 @@ public class OpenAIController : ControllerBase
                         System.Text.Json.JsonNamingPolicy.CamelCase
                 });
 
-            _logger.LogInformation(
-                "REBUILT REQUEST BODY => {Body}",
-                rebuiltBody);
+            _logger.LogDebug(
+                "Rebuilt chat request body for model {Model} ({Length} bytes).",
+                request.Model,
+                rebuiltBody.Length);
 
             /*
              * Replace the consumed request body with a fresh stream.

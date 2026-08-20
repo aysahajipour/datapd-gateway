@@ -17,6 +17,7 @@ public sealed class GpuNodeRepository : IGpuNodeRepository
     public async Task<List<GpuNodeEntity>> GetAllAsync()
     {
         return await _context.GpuNodes
+            .Include(x => x.Models)
             .OrderBy(x => x.Priority)
             .ToListAsync();
     }

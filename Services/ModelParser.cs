@@ -54,9 +54,9 @@ public class ModelParser : IModelParser
             var body =
                 await reader.ReadToEndAsync();
 
-            _logger.LogInformation(
-                "RAW REQUEST BODY => {Body}",
-                body);
+            _logger.LogDebug(
+                "Fallback chat body length {Length}",
+                body.Length);
 
             if (context.Request.Body.CanSeek)
             {

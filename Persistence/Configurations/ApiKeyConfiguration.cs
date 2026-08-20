@@ -12,23 +12,26 @@ public sealed class ApiKeyConfiguration
     {
         builder.ToTable("ApiKeys");
 
-
         builder.HasKey(x => x.Id);
-
 
         builder.Property(x => x.KeyHash)
             .HasMaxLength(500)
             .IsRequired();
 
-
         builder.Property(x => x.Name)
             .HasMaxLength(100)
             .IsRequired();
 
+        builder.Property(x => x.AllowedModelsJson)
+            .HasMaxLength(2000)
+            .IsRequired();
+
+        builder.Property(x => x.ExpiresAt);
 
         builder.HasIndex(x => x.KeyHash)
             .IsUnique();
 
+        builder.HasIndex(x => x.IsActive);
 
         builder.HasOne(x => x.User)
             .WithMany(x => x.ApiKeys)

@@ -1,6 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Persistence.Entities;
 using Microsoft.IdentityModel.Tokens;
 
@@ -29,29 +30,60 @@ public sealed class JwtService
             securityKey,
             SecurityAlgorithms.HmacSha256);
 
-        var claims = new[]
+        var claims = new List<Claim>
         {
-            new Claim(
+            new(
                 ClaimTypes.NameIdentifier,
                 user.Id.ToString()),
 
-            new Claim(
+            new(
                 ClaimTypes.Name,
                 user.Email),
 
-            new Claim(
+            new(
                 ClaimTypes.Email,
                 user.Email)
         };
+
+        if (IsAdminEmail(user.Email))
+        {
+            claims.Add(new Claim(
+                ClaimTypes.Role,
+                SecurityOptions.AdminRole));
+        }
+
+        var durationMinutes =
+            _configuration.GetValue("Jwt:DurationInMinutes", 10080);
+
+        if (durationMinutes <= 0)
+            durationMinutes = 10080;
 
         var token = new JwtSecurityToken(
             issuer: _configuration["Jwt:Issuer"],
             audience: _configuration["Jwt:Audience"],
             claims: claims,
-            expires: DateTime.UtcNow.AddDays(7),
+            notBefore: DateTime.UtcNow.AddSeconds(-1),
+            expires: DateTime.UtcNow.AddMinutes(durationMinutes),
             signingCredentials: credentials);
 
         return new JwtSecurityTokenHandler()
             .WriteToken(token);
+    }
+
+    private bool IsAdminEmail(string email)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+            return false;
+
+        var admins = _configuration
+            .GetSection($"{SecurityOptions.SectionName}:AdminEmails")
+            .Get<string[]>()
+            ?? Array.Empty<string>();
+
+        return admins.Any(a =>
+            string.Equals(
+                a?.Trim(),
+                email.Trim(),
+                StringComparison.OrdinalIgnoreCase));
     }
 }

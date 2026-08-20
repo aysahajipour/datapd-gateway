@@ -20,6 +20,12 @@ public sealed class RateLimitMiddleware
         IRateLimiter rateLimiter)
     {
 
+        if (IsExempt(context.Request.Path))
+        {
+            await _next(context);
+            return;
+        }
+
         var apiKey =
             context.Items.TryGetValue(
                 "ApiKey",
@@ -96,4 +102,9 @@ public sealed class RateLimitMiddleware
             rateLimiter.ReleaseRequest(apiKey);
         }
     }
+
+    private static bool IsExempt(PathString path) =>
+        path.StartsWithSegments("/health")
+        || path.StartsWithSegments("/swagger")
+        || path.StartsWithSegments("/metrics");
 }

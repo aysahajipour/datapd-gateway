@@ -1,5 +1,6 @@
-﻿using DataPdAI.Gateway.Configuration;
+using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Interfaces;
+using DataPdAI.Gateway.Services;
 using Microsoft.Extensions.Options;
 
 namespace DataPdAI.Gateway.Middleware;
@@ -133,7 +134,7 @@ public sealed class ApiKeyAuthenticationMiddleware
 
             _logger.LogWarning(
                 "Invalid API Key attempt {Key}",
-                MaskKey(apiKey));
+                ApiKeyHasher.Mask(apiKey));
 
 
             await Unauthorized(
@@ -199,6 +200,8 @@ public sealed class ApiKeyAuthenticationMiddleware
             ||
             path.StartsWithSegments("/metrics")
             ||
+            path.StartsWithSegments("/api/auth")
+            ||
             path.StartsWithSegments("/api/admin");
     }
 
@@ -235,24 +238,5 @@ public sealed class ApiKeyAuthenticationMiddleware
                     code = "invalid_api_key"
                 }
             });
-    }
-
-
-
-
-
-
-
-
-    private static string MaskKey(
-        string key)
-    {
-
-        if (key.Length < 10)
-            return "***";
-
-
-        return
-            $"{key[..5]}****{key[^5..]}";
     }
 }
