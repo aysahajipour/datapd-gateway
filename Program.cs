@@ -18,7 +18,9 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Local file then environment — env must win for ConnectionStrings etc.
 builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true);
+builder.Configuration.AddEnvironmentVariables();
 
 // ==================================================
 // Serilog
