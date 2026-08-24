@@ -186,6 +186,88 @@ public sealed class ApiKeyServiceTests
     }
 
     [Fact]
+    public async Task DatabaseStore_UsesPersistedAllowedModels_NotConfigDefaults()
+    {
+        var (service, db) = CreateService();
+        var user = SeedUser(db);
+        var created = await service.CreateAsync(new CreateApiKeyRequest
+        {
+            UserId = user.Id,
+            Name = "custom-models",
+            AllowedModels = ["custom-model-a"]
+        });
+
+        var store = new DatabaseApiKeyStore(service);
+        var client = await store.GetAsync(created.ApiKey);
+
+        Assert.NotNull(client);
+        Assert.Equal(["custom-model-a"], client!.AllowedModels);
+        Assert.DoesNotContain(
+            "Qwen/Qwen2.5-3B-Instruct-AWQ",
+            client.AllowedModels);
+        Assert.Null(client.ExpiresAt);
+    }
+
+    [Fact]
+    public async Task DatabaseStore_ExpiredKey_ReturnsNull()
+    {
+        var (service, db) = CreateService();
+        var user = SeedUser(db);
+        var created = await service.CreateAsync(new CreateApiKeyRequest
+        {
+            UserId = user.Id,
+            Name = "expire-store",
+            AllowedModels = ["m1"],
+            ExpiresAt = DateTime.UtcNow.AddMinutes(5)
+        });
+
+        db.ApiKeys.Single().ExpiresAt = DateTime.UtcNow.AddMinutes(-1);
+        await db.SaveChangesAsync();
+
+        var store = new DatabaseApiKeyStore(service);
+        Assert.Null(await store.GetAsync(created.ApiKey));
+    }
+
+    [Fact]
+    public void ParseModels_EmptyJson_DoesNotInventDefaults()
+    {
+        Assert.Empty(ApiKeyService.ParseModels("[]"));
+        Assert.Empty(ApiKeyService.ParseModels(null));
+        Assert.Empty(ApiKeyService.ParseModels(" "));
+    }
+
+    [Fact]
+    public async Task MemoryStore_ExpiredKey_ReturnsNull()
+    {
+        var options = Options.Create(new ApiKeyOptions
+        {
+            Enabled = true,
+            Clients =
+            [
+                new ApiClient
+                {
+                    Key = "mem-expired-key",
+                    ClientName = "expired",
+                    Active = true,
+                    AllowedModels = ["m1"]
+                }
+            ]
+        });
+        var store = new MemoryApiKeyStore(options);
+        await store.UpdateAsync(new Models.ApiKey
+        {
+            Id = Guid.NewGuid(),
+            Name = "expired",
+            Key = "mem-expired-key",
+            Enabled = true,
+            ExpiresAt = DateTime.UtcNow.AddMinutes(-1),
+            AllowedModels = ["m1"]
+        });
+
+        Assert.Null(await store.GetAsync("mem-expired-key"));
+    }
+
+    [Fact]
     public void AdminApiKeyEndpoints_RequireAdminRole()
     {
         var type = typeof(AdminController);

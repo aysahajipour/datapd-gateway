@@ -101,6 +101,13 @@ public sealed class MemoryApiKeyStore : IApiKeyStore
             key,
             out var apiKey);
 
+        if (apiKey is not null &&
+            apiKey.ExpiresAt.HasValue &&
+            apiKey.ExpiresAt.Value <= DateTime.UtcNow)
+        {
+            return Task.FromResult<ApiKey?>(null);
+        }
+
         return Task.FromResult(apiKey);
     }
 

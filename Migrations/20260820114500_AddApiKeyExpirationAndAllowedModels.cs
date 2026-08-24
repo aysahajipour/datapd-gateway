@@ -1,14 +1,11 @@
 using System;
-using DataPdAI.Gateway.Persistence;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
 namespace DataPdAI.Gateway.Migrations
 {
-    [DbContext(typeof(GatewayDbContext))]
-    [Migration("20260820114500_AddApiKeyExpirationAndAllowedModels")]
+    /// <inheritdoc />
     public partial class AddApiKeyExpirationAndAllowedModels : Migration
     {
         /// <inheritdoc />
