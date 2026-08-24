@@ -17,6 +17,7 @@ logs/
 # Environment
 .env
 .env.*
+!.env.example
 
 # Publish
 publish/
@@ -31,9 +32,5 @@ packages/
 appsettings.Development.json
 appsettings.Local.json
 appsettings.*.local.json
-
-# Environment variables
-.env
-.env.*
 
 *.tmp

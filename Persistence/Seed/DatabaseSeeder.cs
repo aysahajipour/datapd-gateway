@@ -1,31 +1,23 @@
 using DataPdAI.Gateway.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace DataPdAI.Gateway.Persistence.Seed;
 
 public static class DatabaseSeeder
 {
     public static async Task SeedAsync(
-        GatewayDbContext context)
+        GatewayDbContext context,
+        ILogger logger)
     {
-        Console.WriteLine("========== SEED START ==========");
-
-        // ==================================================
-        // Apply migrations
-        // ==================================================
+        logger.LogInformation("Applying gateway database migrations and seed data");
 
         await context.Database.MigrateAsync();
 
-        Console.WriteLine(
-            $"Models count: {await context.Models.CountAsync()}");
-
-        Console.WriteLine(
-            $"GpuNodes count: {await context.GpuNodes.CountAsync()}");
-
-
-        // ==================================================
-        // Seed GPU Node
-        // ==================================================
+        logger.LogInformation(
+            "Seed baseline: {ModelCount} models, {NodeCount} GPU nodes",
+            await context.Models.CountAsync(),
+            await context.GpuNodes.CountAsync());
 
         var gpuNode =
             await context.GpuNodes
@@ -33,40 +25,25 @@ public static class DatabaseSeeder
 
         if (gpuNode == null)
         {
-            Console.WriteLine("Insert GPU Node...");
+            logger.LogInformation("Seeding GPU node Local-GPU");
 
             gpuNode = new GpuNodeEntity
             {
                 Id = Guid.NewGuid(),
-
                 Name = "Local-GPU",
-
                 BaseUrl = "http://localhost:8000",
-
                 Priority = 1,
-
                 Weight = 100,
-
                 CurrentLoad = 0,
-
                 MaxConcurrentRequests = 32,
-
                 IsHealthy = true,
-
                 LastHeartbeat = DateTime.UtcNow,
-
                 CreatedAt = DateTime.UtcNow
             };
 
             context.GpuNodes.Add(gpuNode);
-
             await context.SaveChangesAsync();
         }
-
-
-        // ==================================================
-        // Seed Model
-        // ==================================================
 
         var model =
             await context.Models
@@ -80,7 +57,7 @@ public static class DatabaseSeeder
 
         if (servedModel == null)
         {
-            Console.WriteLine("Insert served vLLM model...");
+            logger.LogInformation("Seeding served vLLM model Qwen/Qwen2.5-3B-Instruct-AWQ");
 
             servedModel = new ModelEntity
             {
@@ -108,24 +85,17 @@ public static class DatabaseSeeder
 
         if (model == null)
         {
-            Console.WriteLine("Insert Model...");
+            logger.LogInformation("Seeding model Qwen/Qwen3-4B-AWQ");
 
             model = new ModelEntity
             {
                 Id = Guid.NewGuid(),
-
                 Name = "Qwen/Qwen3-4B-AWQ",
-
                 Provider = "vLLM",
-
                 ContextWindow = 8192,
-
                 MaxTokens = 4096,
-
                 SupportsStreaming = true,
-
                 IsActive = true,
-
                 GpuNodeId = gpuNode.Id
             };
 
@@ -133,14 +103,9 @@ public static class DatabaseSeeder
         }
         else
         {
-            // Make sure existing model is connected
-            // to the Local-GPU node.
-
             if (model.GpuNodeId != gpuNode.Id)
             {
-                Console.WriteLine(
-                    "Updating Model -> Local-GPU relation...");
-
+                logger.LogInformation("Updating Qwen/Qwen3-4B-AWQ to Local-GPU");
                 model.GpuNodeId = gpuNode.Id;
             }
 
@@ -151,17 +116,7 @@ public static class DatabaseSeeder
             model.IsActive = true;
         }
 
-
-        // ==================================================
-        // Save
-        // ==================================================
-
         await context.SaveChangesAsync();
-
-
-        // ==================================================
-        // Final verification
-        // ==================================================
 
         var finalModel =
             await context.Models
@@ -169,19 +124,11 @@ public static class DatabaseSeeder
                 .FirstOrDefaultAsync(
                     x => x.Name == "Qwen/Qwen3-4B-AWQ");
 
-
-        Console.WriteLine(
-            $"MODEL => {finalModel?.Name}");
-
-        Console.WriteLine(
-            $"MODEL NODE => {finalModel?.GpuNode?.Name}");
-
-        Console.WriteLine(
-            $"MODEL NODE URL => {finalModel?.GpuNode?.BaseUrl}");
-
-        Console.WriteLine(
-            $"MODEL NODE HEALTHY => {finalModel?.GpuNode?.IsHealthy}");
-
-        Console.WriteLine("========== SEED END ==========");
+        logger.LogInformation(
+            "Seed complete: model {Model} on node {Node} ({BaseUrl}), healthy={Healthy}",
+            finalModel?.Name,
+            finalModel?.GpuNode?.Name,
+            finalModel?.GpuNode?.BaseUrl,
+            finalModel?.GpuNode?.IsHealthy);
     }
 }

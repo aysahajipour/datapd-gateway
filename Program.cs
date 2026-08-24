@@ -240,8 +240,6 @@ builder.Services.AddScoped<IGpuNodeRepository, GpuNodeRepository>();
 
 builder.Services.AddScoped<IModelRegistry, ModelRegistry>();
 
-// Temporary memory api key store
-
 builder.Services.AddScoped<
     IApiKeyStore,
     DatabaseApiKeyStore>();
@@ -378,7 +376,10 @@ using (var scope = app.Services.CreateScope())
         scope.ServiceProvider
             .GetRequiredService<GatewayDbContext>();
 
-    await DatabaseSeeder.SeedAsync(dbContext);
+    await DatabaseSeeder.SeedAsync(
+        dbContext,
+        scope.ServiceProvider.GetRequiredService<ILoggerFactory>()
+            .CreateLogger("DatabaseSeeder"));
 
     var nodeManager =
         scope.ServiceProvider

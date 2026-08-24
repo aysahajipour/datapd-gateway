@@ -3,6 +3,7 @@ using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Models;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace DataPdAI.Gateway.Services;
@@ -15,6 +16,7 @@ public class NodeManager : INodeManager
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ILogger<NodeManager> _logger;
 
     public IReadOnlyList<GpuNode> Nodes =>
         _nodes.Values.ToList();
@@ -22,12 +24,15 @@ public class NodeManager : INodeManager
     public NodeManager(
         IOptions<ClusterOptions> clusterOptions,
         INodeFactory nodeFactory,
-        IServiceScopeFactory scopeFactory)
+        IServiceScopeFactory scopeFactory,
+        ILogger<NodeManager> logger)
     {
         _scopeFactory = scopeFactory;
+        _logger = logger;
 
-        Console.WriteLine(
-            $"Cluster nodes from config: {clusterOptions.Value.Nodes.Count}");
+        _logger.LogInformation(
+            "Cluster nodes from config: {Count}",
+            clusterOptions.Value.Nodes.Count);
 
         foreach (var node in clusterOptions.Value.Nodes)
         {
@@ -39,19 +44,21 @@ public class NodeManager : INodeManager
                 gpuNode.Name,
                 gpuNode);
 
-            Console.WriteLine(
-                $"Node loaded => {gpuNode.Name} | {gpuNode.BaseUrl}");
+            _logger.LogInformation(
+                "Node loaded {Name} {BaseUrl}",
+                gpuNode.Name,
+                gpuNode.BaseUrl);
         }
 
-        Console.WriteLine(
-            $"Loaded Nodes Count: {_nodes.Count}");
+        _logger.LogInformation("Loaded nodes from config: {Count}", _nodes.Count);
 
         foreach (var n in _nodes.Values)
         {
-            Console.WriteLine(
-                $"NODE: {n.Name} | " +
-                $"URL:{n.BaseUrl} | " +
-                $"MODEL:{n.CurrentModel}");
+            _logger.LogInformation(
+                "NODE {Name} URL {BaseUrl} MODEL {Model}",
+                n.Name,
+                n.BaseUrl,
+                n.CurrentModel);
         }
     }
 
@@ -73,8 +80,9 @@ public class NodeManager : INodeManager
         {
             if (!IsSafeNodeBaseUrl(entity.BaseUrl))
             {
-                Console.WriteLine(
-                    $"Skipping node '{entity.Name}' because BaseUrl is invalid or unsupported.");
+                _logger.LogWarning(
+                    "Skipping node {Name} because BaseUrl is invalid or unsupported",
+                    entity.Name);
                 continue;
             }
 
@@ -93,8 +101,6 @@ public class NodeManager : INodeManager
                 LastHealthCheck =
                     entity.LastHeartbeat,
 
-                // Temporary:
-                // Currently running only this model.
                 CurrentModel = DefaultModel
             };
 
@@ -122,16 +128,16 @@ public class NodeManager : INodeManager
                 gpuNode.Name,
                 gpuNode);
 
-            Console.WriteLine(
-                $"DB NODE => {gpuNode.Name} | " +
-                $"URL:{gpuNode.BaseUrl} | " +
-                $"MODEL:{gpuNode.CurrentModel} | " +
-                $"HEALTHY:{gpuNode.IsHealthy} | " +
-                $"MAX:{gpuNode.MaxConcurrentRequests}");
+            _logger.LogInformation(
+                "DB node {Name} URL {BaseUrl} MODEL {Model} HEALTHY {Healthy} MAX {Max}",
+                gpuNode.Name,
+                gpuNode.BaseUrl,
+                gpuNode.CurrentModel,
+                gpuNode.IsHealthy,
+                gpuNode.MaxConcurrentRequests);
         }
 
-        Console.WriteLine(
-            $"Loaded Nodes From Database: {_nodes.Count}");
+        _logger.LogInformation("Loaded nodes from database: {Count}", _nodes.Count);
     }
 
     public IReadOnlyList<GpuNode> GetAllNodes()
