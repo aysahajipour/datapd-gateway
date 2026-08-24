@@ -73,6 +73,23 @@ var swaggerOptions = builder.Configuration
     .Get<SwaggerOptions>()
     ?? new SwaggerOptions();
 
+if (builder.Environment.IsProduction())
+{
+    var apiKeyEnabled = builder.Configuration.GetValue("ApiKey:Enabled", true);
+    if (!apiKeyEnabled)
+    {
+        throw new InvalidOperationException(
+            "ApiKey:Enabled must be true in Production.");
+    }
+
+    var gatewayDatabase = builder.Configuration.GetConnectionString("GatewayDatabase");
+    if (string.IsNullOrWhiteSpace(gatewayDatabase))
+    {
+        throw new InvalidOperationException(
+            "ConnectionStrings:GatewayDatabase is required in Production.");
+    }
+}
+
 // ==================================================
 // ASP.NET Core
 // ==================================================
@@ -135,8 +152,15 @@ builder.Services
     {
         var jwtKey = builder.Configuration["Jwt:Key"];
 
-        if (string.IsNullOrWhiteSpace(jwtKey))
-            throw new InvalidOperationException("JWT key is not configured.");
+        if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 32)
+            throw new InvalidOperationException("Jwt:Key must be at least 32 characters.");
+
+        if (builder.Environment.IsProduction() &&
+            jwtKey.Contains("CHANGE_ME", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "Jwt:Key must be replaced with a production secret.");
+        }
 
         options.TokenValidationParameters = new TokenValidationParameters
         {
@@ -292,9 +316,15 @@ builder.Services.AddSingleton<
     IRequestBuilder,
     RequestBuilder>();
 
+builder.Services.AddHttpContextAccessor();
+
 builder.Services.AddSingleton<
     IResponseCapture,
     ResponseCapture>();
+
+builder.Services.AddSingleton<
+    IStreamUsageExtractor,
+    StreamUsageExtractor>();
 
 builder.Services.AddSingleton<
     IStreamProcessor,

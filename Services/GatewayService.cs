@@ -338,6 +338,44 @@ public class GatewayService : IGatewayService
 
 
 
+                    var isEventStream =
+                        response.Content.Headers.ContentType?.MediaType?
+                            .Contains("event-stream", StringComparison.OrdinalIgnoreCase)
+                        == true;
+
+                    if (isEventStream)
+                    {
+                        var streamLatencyMs = stopwatch.Elapsed.TotalMilliseconds;
+                        _nodeManager.ReportSuccess(node.Name);
+                        _nodeManager.UpdateLatency(node.Name, streamLatencyMs);
+                        _circuitBreaker.RecordSuccess(node);
+                        _metrics.RecordSuccess(streamLatencyMs, node.Name);
+                        _gatewayMetrics.RequestSucceeded(
+                            stopwatch.Elapsed.TotalSeconds,
+                            model ?? string.Empty,
+                            node.Name);
+
+                        context.Items[GatewayStreamForwardState.ItemKey] =
+                            new GatewayStreamForwardState
+                            {
+                                Model = model ?? string.Empty,
+                                Node = node.Name,
+                                Endpoint = context.Request.Path.Value ?? string.Empty,
+                                RequestId = context.TraceIdentifier,
+                                ClientName =
+                                    context.Request.Headers["User-Agent"].FirstOrDefault()
+                                    ?? string.Empty,
+                                StatusCode = (int)response.StatusCode,
+                                Stopwatch = stopwatch
+                            };
+
+                        _logger.LogInformation(
+                            "Streaming from Node={Node} without buffering the upstream body",
+                            node.Name);
+
+                        return response;
+                    }
+
                     var captured =
                         await _responseCapture.CaptureAsync(
                             response,

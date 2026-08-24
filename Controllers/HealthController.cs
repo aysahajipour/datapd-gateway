@@ -44,9 +44,20 @@ public class HealthController : ControllerBase
             })
         };
 
-        if (!isHealthy)
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, payload);
+        if (isHealthy)
+            return Ok(payload);
 
-        return Ok(payload);
+        return StatusCode(StatusCodes.Status503ServiceUnavailable, payload);
+    }
+
+    [HttpGet("live")]
+    public IActionResult Live()
+    {
+        return Ok(new
+        {
+            status = "live",
+            service = "DataPdAI.Gateway",
+            timestamp = DateTime.UtcNow
+        });
     }
 }

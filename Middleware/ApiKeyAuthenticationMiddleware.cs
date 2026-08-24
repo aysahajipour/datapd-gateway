@@ -165,13 +165,6 @@ public sealed class ApiKeyAuthenticationMiddleware
         context.Items["ApiClient"] =
             client;
 
-
-        context.Items["ApiKey"] =
-            apiKey;
-
-
-
-
         _logger.LogInformation(
             "Client authenticated {Client}",
             client.Name);

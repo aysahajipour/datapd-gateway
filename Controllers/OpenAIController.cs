@@ -40,10 +40,6 @@ public class OpenAIController : ControllerBase
 
         try
         {
-            _logger.LogInformation(
-                "MODEL FROM CONTROLLER => {Model}",
-                request.Model);
-
             /*
              * IMPORTANT:
              *
@@ -89,7 +85,7 @@ public class OpenAIController : ControllerBase
 
             Request.Body.Position = 0;
 
-            _logger.LogInformation(
+            _logger.LogDebug(
                 "REQUEST BODY RESTORED => {Length} bytes",
                 bodyBytes.Length);
 
