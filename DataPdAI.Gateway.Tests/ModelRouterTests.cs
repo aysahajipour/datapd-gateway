@@ -29,11 +29,11 @@ public sealed class ModelRouterTests
             out var manager,
             aliases: new Dictionary<string, string>
             {
-                ["Qwen/Qwen3-4B-AWQ"] = "Qwen/Qwen2.5-3B-Instruct-AWQ"
+                ["alias-model"] = "Qwen/A"
             });
-        Seed(manager, CreateNode("n1", "Qwen/Qwen2.5-3B-Instruct-AWQ", healthy: true));
+        Seed(manager, CreateNode("n1", "Qwen/A", healthy: true));
 
-        var candidates = router.GetCandidateNodes("Qwen/Qwen3-4B-AWQ");
+        var candidates = router.GetCandidateNodes("alias-model");
 
         Assert.Single(candidates);
     }

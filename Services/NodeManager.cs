@@ -10,7 +10,7 @@ namespace DataPdAI.Gateway.Services;
 
 public class NodeManager : INodeManager
 {
-    private const string DefaultModel = "Qwen/Qwen2.5-3B-Instruct-AWQ";
+    private const string DefaultModel = "Qwen/Qwen3-4B-AWQ";
 
     private readonly ConcurrentDictionary<string, GpuNode> _nodes =
         new(StringComparer.OrdinalIgnoreCase);

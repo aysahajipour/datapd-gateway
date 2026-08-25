@@ -54,12 +54,15 @@ public class OpenAIController : ControllerBase
              * a non-empty JSON body.
              */
 
+            // CamelCase + omit nulls so optional OpenAI fields are only forwarded when set.
             var rebuiltBody = System.Text.Json.JsonSerializer.Serialize(
                 request,
                 new System.Text.Json.JsonSerializerOptions
                 {
                     PropertyNamingPolicy =
-                        System.Text.Json.JsonNamingPolicy.CamelCase
+                        System.Text.Json.JsonNamingPolicy.CamelCase,
+                    DefaultIgnoreCondition =
+                        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
                 });
 
             _logger.LogDebug(

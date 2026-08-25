@@ -1,5 +1,6 @@
 using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Interfaces;
+using DataPdAI.Gateway.Security;
 using DataPdAI.Gateway.Services;
 using Microsoft.Extensions.Options;
 
@@ -8,11 +9,8 @@ namespace DataPdAI.Gateway.Middleware;
 public sealed class ApiKeyAuthenticationMiddleware
 {
     private readonly RequestDelegate _next;
-
     private readonly ApiKeyOptions _options;
-
     private readonly ILogger<ApiKeyAuthenticationMiddleware> _logger;
-
 
     public ApiKeyAuthenticationMiddleware(
         RequestDelegate next,
@@ -20,32 +18,21 @@ public sealed class ApiKeyAuthenticationMiddleware
         ILogger<ApiKeyAuthenticationMiddleware> logger)
     {
         _next = next;
-
         _options = options.Value;
-
         _logger = logger;
-
 
         _logger.LogInformation(
             "API Key Authentication initialized. Enabled={Enabled}",
             _options.Enabled);
     }
 
-
-
-
-
-    public async Task InvokeAsync(
-        HttpContext context)
+    public async Task InvokeAsync(HttpContext context)
     {
-
-        if (IsPublicEndpoint(context.Request.Path))
+        if (GatewayAuthPaths.SkipsApiKeyAuthentication(context.Request.Path))
         {
             await _next(context);
             return;
         }
-
-
 
         if (!_options.Enabled)
         {
@@ -53,171 +40,67 @@ public sealed class ApiKeyAuthenticationMiddleware
             return;
         }
 
-
-
         string? apiKey = null;
 
-
-
-        // Authorization: Bearer xxx
         if (context.Request.Headers.TryGetValue(
                 "Authorization",
                 out var authorization))
         {
-
-            var value =
-                authorization.FirstOrDefault();
-
+            var value = authorization.FirstOrDefault();
 
             if (!string.IsNullOrWhiteSpace(value) &&
-                value.StartsWith(
-                    "Bearer ",
-                    StringComparison.OrdinalIgnoreCase))
+                value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
             {
-
-                apiKey =
-                    value["Bearer ".Length..]
-                    .Trim();
-
+                apiKey = value["Bearer ".Length..].Trim();
             }
         }
 
-
-
-
-
-        // X-API-Key support
         if (string.IsNullOrWhiteSpace(apiKey) &&
-            context.Request.Headers.TryGetValue(
-                "X-API-Key",
-                out var xApiKey))
+            context.Request.Headers.TryGetValue("X-API-Key", out var xApiKey))
         {
-            apiKey =
-                xApiKey.FirstOrDefault();
+            apiKey = xApiKey.FirstOrDefault();
         }
-
-
-
-
 
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-
-            await Unauthorized(
-                context,
-                "Missing API Key");
-
+            await Unauthorized(context, "Missing API Key");
             return;
         }
 
-
-
-
-
         var apiKeyStore =
-            context.RequestServices
-                .GetRequiredService<IApiKeyStore>();
+            context.RequestServices.GetRequiredService<IApiKeyStore>();
 
-
-
-        var client =
-            await apiKeyStore.GetAsync(
-                apiKey,
-                context.RequestAborted);
-
-
-
-
+        var client = await apiKeyStore.GetAsync(apiKey, context.RequestAborted);
 
         if (client == null)
         {
-
             _logger.LogWarning(
                 "Invalid API Key attempt {Key}",
                 ApiKeyHasher.Mask(apiKey));
 
-
-            await Unauthorized(
-                context,
-                "Invalid API Key");
-
+            await Unauthorized(context, "Invalid API Key");
             return;
         }
-
-
-
-
 
         if (!client.Enabled)
         {
-
-            await Unauthorized(
-                context,
-                "API Key disabled");
-
+            await Unauthorized(context, "API Key disabled");
             return;
         }
 
-
-
-
-
-        context.Items["ApiClient"] =
-            client;
+        context.Items["ApiClient"] = client;
 
         _logger.LogInformation(
             "Client authenticated {Client}",
             client.Name);
 
-
-
-
         await _next(context);
-
     }
 
-
-
-
-
-
-
-
-    private static bool IsPublicEndpoint(
-        PathString path)
+    private static async Task Unauthorized(HttpContext context, string message)
     {
-        return
-            path.StartsWithSegments("/swagger")
-            ||
-            path.StartsWithSegments("/health")
-            ||
-            path.StartsWithSegments("/metrics")
-            ||
-            path.StartsWithSegments("/api/auth")
-            ||
-            path.StartsWithSegments("/api/admin");
-    }
-
-
-
-
-
-
-
-
-    private static async Task Unauthorized(
-        HttpContext context,
-        string message)
-    {
-
-        context.Response.StatusCode =
-            StatusCodes.Status401Unauthorized;
-
-
-        context.Response.ContentType =
-            "application/json";
-
-
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        context.Response.ContentType = "application/json";
 
         await context.Response.WriteAsJsonAsync(
             new
@@ -225,9 +108,7 @@ public sealed class ApiKeyAuthenticationMiddleware
                 error = new
                 {
                     message,
-
                     type = "authentication_error",
-
                     code = "invalid_api_key"
                 }
             });

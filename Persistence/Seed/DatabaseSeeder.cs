@@ -31,7 +31,8 @@ public static class DatabaseSeeder
             {
                 Id = Guid.NewGuid(),
                 Name = "Local-GPU",
-                BaseUrl = "http://localhost:8000",
+                // Docker Compose default on datapdai-network. Override in DB for host-process deploys.
+                BaseUrl = "http://datapdai-vllm:8000",
                 Priority = 1,
                 Weight = 100,
                 CurrentLoad = 0,

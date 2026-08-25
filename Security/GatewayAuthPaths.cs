@@ -1,0 +1,44 @@
+namespace DataPdAI.Gateway.Security;
+
+/// <summary>
+/// Central path rules for authentication middleware.
+/// Inference (/v1/*) requires a Gateway API key.
+/// Admin surfaces require JWT Admin (ASP.NET [Authorize]) and skip API-key middleware
+/// so Bearer JWTs are not misinterpreted as sk_live_ keys.
+/// </summary>
+public static class GatewayAuthPaths
+{
+    /// <summary>
+    /// Paths that must not require a Gateway API key.
+    /// JWT / anonymous rules still apply via ASP.NET auth where configured.
+    /// </summary>
+    public static bool SkipsApiKeyAuthentication(PathString path)
+    {
+        return path.StartsWithSegments("/swagger")
+               || path.StartsWithSegments("/health")
+               || path.StartsWithSegments("/metrics")
+               || path.StartsWithSegments("/api/auth")
+               // Admin JWT surfaces (Authorize Admin on controllers)
+               || path.StartsWithSegments("/api/admin")
+               || path.StartsWithSegments("/api/nodes")
+               || path.StartsWithSegments("/api/load-balancer")
+               || path.StartsWithSegments("/admin/metrics")
+               || path.StartsWithSegments("/admin/usage");
+    }
+
+    public static bool IsInferenceApi(PathString path) =>
+        path.StartsWithSegments("/v1");
+
+    public static bool IsAdminJwtSurface(PathString path) =>
+        path.StartsWithSegments("/api/admin")
+        || path.StartsWithSegments("/api/nodes")
+        || path.StartsWithSegments("/api/load-balancer")
+        || path.StartsWithSegments("/admin/metrics")
+        || path.StartsWithSegments("/admin/usage");
+
+    public static bool IsAnonymousPublic(PathString path) =>
+        path.StartsWithSegments("/health")
+        || path.StartsWithSegments("/swagger")
+        || path.StartsWithSegments("/metrics")
+        || path.StartsWithSegments("/api/auth");
+}

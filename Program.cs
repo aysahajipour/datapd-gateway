@@ -190,6 +190,23 @@ builder.Services.AddEndpointsApiExplorer();
 
 builder.Services.AddSwaggerGen(options =>
 {
+    // /v1/* uses API keys via Authorization: Bearer sk_live_...
+    options.AddSecurityDefinition(
+        "ApiKey",
+        new Microsoft.OpenApi.OpenApiSecurityScheme
+        {
+            Name = "Authorization",
+            Type = Microsoft.OpenApi.SecuritySchemeType.Http,
+            Scheme = "bearer",
+            BearerFormat = "API Key",
+            In = Microsoft.OpenApi.ParameterLocation.Header,
+            Description =
+                "Gateway API key for /v1/* endpoints. " +
+                "Paste the plaintext key only (Swagger adds Bearer). " +
+                "Example value: sk_live_..."
+        });
+
+    // Admin surfaces use JWT with role Admin
     options.AddSecurityDefinition(
         "Bearer",
         new Microsoft.OpenApi.OpenApiSecurityScheme
@@ -199,16 +216,12 @@ builder.Services.AddSwaggerGen(options =>
             Scheme = "bearer",
             BearerFormat = "JWT",
             In = Microsoft.OpenApi.ParameterLocation.Header,
-            Description = "Enter your JWT token. Example: Bearer {token}"
+            Description =
+                "Admin JWT for /api/admin/*, /api/nodes, /api/load-balancer, /admin/*. " +
+                "Obtain via POST /api/auth/login after Security:AdminEmails includes your email."
         });
 
-    options.AddSecurityRequirement(document =>
-        new Microsoft.OpenApi.OpenApiSecurityRequirement
-        {
-            [new Microsoft.OpenApi.OpenApiSecuritySchemeReference(
-                "Bearer",
-                document)] = new List<string>()
-        });
+    options.OperationFilter<DataPdAI.Gateway.Swagger.GatewaySwaggerAuthOperationFilter>();
 });
 
 // ==================================================
