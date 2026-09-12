@@ -21,6 +21,8 @@ public sealed class GatewayStreamForwardState
 
     public string ClientName { get; init; } = string.Empty;
 
+    public Action? OnCompleted { get; init; }
+
     public int StatusCode { get; init; }
 
     public Stopwatch Stopwatch { get; init; } = Stopwatch.StartNew();

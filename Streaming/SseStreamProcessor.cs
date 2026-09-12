@@ -42,6 +42,8 @@ public sealed class SseStreamProcessor : IStreamProcessor
         UsageTokenInfo? usage = null;
         long totalBytes = 0;
         var firstChunk = true;
+        var sawDone = false;
+        var completed = false;
 
         try
         {
@@ -61,7 +63,7 @@ public sealed class SseStreamProcessor : IStreamProcessor
 
                 var decoded = decoder.GetChars(buffer, 0, read, chars, 0, flush: false);
                 leftover.Append(chars, 0, decoded);
-                usage = DrainSseLines(leftover, usage);
+                usage = DrainSseLines(leftover, usage, ref sawDone);
 
                 await response.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                 await response.FlushAsync(cancellationToken);
@@ -74,6 +76,11 @@ public sealed class SseStreamProcessor : IStreamProcessor
                     usage = last;
             }
 
+            if (leftover.ToString().Trim() == "data: [DONE]") sawDone = true;
+            if (!sawDone) throw new EndOfStreamException("Upstream SSE ended without DONE.");
+            if (_httpContextAccessor.HttpContext?.Items[GatewayStreamForwardState.ItemKey] is GatewayStreamForwardState state)
+                state.OnCompleted?.Invoke();
+            completed = true;
             TryEnqueueStreamUsage(usage);
 
             _logger.LogInformation("SSE stream completed. Bytes={Bytes}", totalBytes);
@@ -91,11 +98,11 @@ public sealed class SseStreamProcessor : IStreamProcessor
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
-            _metrics.Finished();
+            _metrics.Finished(completed);
         }
     }
 
-    private UsageTokenInfo? DrainSseLines(StringBuilder leftover, UsageTokenInfo? current)
+    private UsageTokenInfo? DrainSseLines(StringBuilder leftover, UsageTokenInfo? current, ref bool sawDone)
     {
         var text = leftover.ToString();
         var lastNewline = text.LastIndexOf('\n');
@@ -108,6 +115,7 @@ public sealed class SseStreamProcessor : IStreamProcessor
 
         foreach (var line in complete.Split('\n'))
         {
+            if (line.Trim() == "data: [DONE]") sawDone = true;
             var parsed = _usageExtractor.TryParseChunk(line);
             if (parsed is not null)
                 current = parsed;

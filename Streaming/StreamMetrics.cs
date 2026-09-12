@@ -28,12 +28,12 @@ public class StreamMetrics
 
 
 
-    public void Finished()
+    public void Finished(bool completed = true)
     {
         Interlocked.Decrement(
             ref _activeStreams);
 
-        Interlocked.Increment(
+        if (completed) Interlocked.Increment(
             ref _completedStreams);
     }
 

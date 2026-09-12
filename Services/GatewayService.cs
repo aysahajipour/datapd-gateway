@@ -359,16 +359,6 @@ public class GatewayService : IGatewayService
 
                     if (isEventStream)
                     {
-                        var streamLatencyMs = stopwatch.Elapsed.TotalMilliseconds;
-                        _nodeManager.ReportSuccess(node.Name);
-                        _nodeManager.UpdateLatency(node.Name, streamLatencyMs);
-                        _circuitBreaker.RecordSuccess(node);
-                        _metrics.RecordSuccess(streamLatencyMs, node.Name);
-                        _gatewayMetrics.RequestSucceeded(
-                            stopwatch.Elapsed.TotalSeconds,
-                            model ?? string.Empty,
-                            node.Name);
-
                         context.Items[GatewayStreamForwardState.ItemKey] =
                             new GatewayStreamForwardState
                             {
@@ -380,6 +370,19 @@ public class GatewayService : IGatewayService
                                     context.Request.Headers["User-Agent"].FirstOrDefault()
                                     ?? string.Empty,
                                 StatusCode = (int)response.StatusCode,
+                                OnCompleted = () =>
+                                {
+                        var streamLatencyMs = stopwatch.Elapsed.TotalMilliseconds;
+                        _nodeManager.ReportSuccess(node.Name);
+                        _nodeManager.UpdateLatency(node.Name, streamLatencyMs);
+                        _circuitBreaker.RecordSuccess(node);
+                        _metrics.RecordSuccess(streamLatencyMs, node.Name);
+                        _gatewayMetrics.RequestSucceeded(
+                            stopwatch.Elapsed.TotalSeconds,
+                            model ?? string.Empty,
+                            node.Name);
+
+                                },
                                 Stopwatch = stopwatch
                             };
 

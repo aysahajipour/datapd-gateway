@@ -261,7 +261,7 @@ builder.Services.AddHttpClient<IRequestProxy, RequestProxy>(
     client =>
     {
         client.Timeout = TimeSpan.FromMinutes(5);
-    });
+    }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { MaxResponseDrainSize = 0 });
 
 // ==================================================
 // Gateway Core
