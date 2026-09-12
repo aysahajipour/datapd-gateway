@@ -34,3 +34,16 @@ appsettings.Local.json
 appsettings.*.local.json
 
 *.tmp
+
+# Local configuration and generated files
+node_modules/
+**/node_modules/
+**/bin/
+**/obj/
+**/TestResults/
+.env
+.env.*
+!.env.example
+appsettings.Local.json
+.local/
+*.log

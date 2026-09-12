@@ -16,5 +16,3 @@ public class GatewayOptions
 
     public bool EnableMetrics { get; set; } = true;
 }
-
-

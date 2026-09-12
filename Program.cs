@@ -68,6 +68,9 @@ builder.Services.Configure<SecurityOptions>(
 builder.Services.Configure<SwaggerOptions>(
     builder.Configuration.GetSection(SwaggerOptions.SectionName));
 
+builder.Services.Configure<WebSearchOptions>(
+    builder.Configuration.GetSection(WebSearchOptions.SectionName));
+
 var swaggerOptions = builder.Configuration
     .GetSection(SwaggerOptions.SectionName)
     .Get<SwaggerOptions>()
@@ -244,6 +247,16 @@ builder.Services.AddHttpClient("NodeClient", client =>
     client.Timeout = TimeSpan.FromSeconds(30);
 });
 
+builder.Services.AddHttpClient("WebSearch", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(20);
+});
+
+builder.Services.AddHttpClient("WebSearchDecision", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
+
 builder.Services.AddHttpClient<IRequestProxy, RequestProxy>(
     client =>
     {
@@ -255,6 +268,18 @@ builder.Services.AddHttpClient<IRequestProxy, RequestProxy>(
 // ==================================================
 
 builder.Services.AddScoped<IGatewayService, GatewayService>();
+builder.Services.AddScoped<IWebSearchService, WebSearchService>();
+builder.Services.AddScoped<IWebPageFetcher, WebPageFetcher>();
+builder.Services.AddScoped<IWebSearchOrchestrator, WebSearchOrchestrator>();
+builder.Services.AddScoped<WebSearchDecisionService>();
+builder.Services.AddScoped<WebSearchIntentService>();
+builder.Services.AddScoped<NewsMetadataFetcher>();
+builder.Services.AddScoped<IWebSearchQueryService, WebSearchQueryService>();
+
+builder.Services.AddHttpClient("WebSearchQuery", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<JwtService>();
 builder.Services.AddScoped<IGoogleAuthService, GoogleAuthService>();

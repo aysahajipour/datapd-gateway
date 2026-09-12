@@ -1,8 +1,11 @@
+using DataPdAI.Gateway.Services;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using DataPdAI.Gateway.Exceptions;
 using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Models;
 using Microsoft.AspNetCore.Mvc;
-using System.Text;
 
 namespace DataPdAI.Gateway.Controllers;
 
@@ -13,23 +16,35 @@ public class OpenAIController : ControllerBase
     private readonly IGatewayService _gatewayService;
     private readonly ILogger<OpenAIController> _logger;
     private readonly IStreamProcessor _streamProcessor;
+    private readonly IWebSearchOrchestrator _webSearchOrchestrator;
+    private readonly WebSearchDecisionService _webSearchDecisionService;
 
     public OpenAIController(
         IGatewayService gatewayService,
         ILogger<OpenAIController> logger,
-        IStreamProcessor streamProcessor)
+        IStreamProcessor streamProcessor,
+        IWebSearchOrchestrator webSearchOrchestrator,
+        WebSearchDecisionService webSearchDecisionService)
     {
         _gatewayService = gatewayService;
         _logger = logger;
         _streamProcessor = streamProcessor;
+        _webSearchOrchestrator = webSearchOrchestrator;
+        _webSearchDecisionService = webSearchDecisionService;
     }
 
     [HttpPost("chat/completions")]
     [Produces("application/json", "text/event-stream")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(OpenAIErrorResponse), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(OpenAIErrorResponse), StatusCodes.Status500InternalServerError)]
-    [ProducesResponseType(typeof(OpenAIErrorResponse), StatusCodes.Status503ServiceUnavailable)]
+    [ProducesResponseType(
+        typeof(OpenAIErrorResponse),
+        StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(
+        typeof(OpenAIErrorResponse),
+        StatusCodes.Status500InternalServerError)]
+    [ProducesResponseType(
+        typeof(OpenAIErrorResponse),
+        StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> ChatCompletions(
         [FromBody] OpenAIChatRequest request,
         CancellationToken cancellationToken)
@@ -40,51 +55,55 @@ public class OpenAIController : ControllerBase
 
         try
         {
-            /*
-             * IMPORTANT:
-             *
-             * ASP.NET Core model binding has already consumed
-             * Request.Body at this point.
-             *
-             * Enable buffering before model binding would be ideal,
-             * but since the body is already consumed, rebuild the
-             * request body from the successfully deserialized model.
-             *
-             * This guarantees GatewayService/RequestBuilder receives
-             * a non-empty JSON body.
-             */
+            var shouldSearchWeb =
+                await _webSearchDecisionService.ShouldSearchAsync(
+                    request,
+                    cancellationToken);
 
-            // CamelCase + omit nulls so optional OpenAI fields are only forwarded when set.
-            var rebuiltBody = System.Text.Json.JsonSerializer.Serialize(
-                request,
-                new System.Text.Json.JsonSerializerOptions
-                {
-                    PropertyNamingPolicy =
-                        System.Text.Json.JsonNamingPolicy.CamelCase,
-                    DefaultIgnoreCondition =
-                        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-                });
+            request.WebSearch = shouldSearchWeb;
+
+            _logger.LogInformation(
+                "AUTO WEB SEARCH DECISION => {Decision}",
+                shouldSearchWeb ? "WEB" : "LOCAL");
+
+            var webSearchResponse =
+                await _webSearchOrchestrator.ApplyAsync(
+                    request,
+                    cancellationToken);
+
+            // Web search is handled entirely by the gateway.
+            // Never forward the control flag to upstream vLLM.
+            request.WebSearch = false;
+
+            var rebuiltBody =
+                JsonSerializer.Serialize(
+                    request,
+                    new JsonSerializerOptions
+                    {
+                        PropertyNamingPolicy =
+                            JsonNamingPolicy.CamelCase,
+
+                        DefaultIgnoreCondition =
+                            System.Text.Json.Serialization
+                                .JsonIgnoreCondition.WhenWritingNull
+                    });
 
             _logger.LogDebug(
                 "Rebuilt chat request body for model {Model} ({Length} bytes).",
                 request.Model,
                 rebuiltBody.Length);
 
-            /*
-             * Replace the consumed request body with a fresh stream.
-             */
+            var bodyBytes =
+                Encoding.UTF8.GetBytes(rebuiltBody);
 
-            var bodyBytes = Encoding.UTF8.GetBytes(rebuiltBody);
+            Request.Body =
+                new MemoryStream(bodyBytes);
 
-            Request.Body = new MemoryStream(bodyBytes);
+            Request.ContentLength =
+                bodyBytes.Length;
 
-            Request.ContentLength = bodyBytes.Length;
-
-            Request.ContentType = "application/json";
-
-            /*
-             * Make sure RequestBuilder starts from the beginning.
-             */
+            Request.ContentType =
+                "application/json";
 
             Request.Body.Position = 0;
 
@@ -92,38 +111,31 @@ public class OpenAIController : ControllerBase
                 "REQUEST BODY RESTORED => {Length} bytes",
                 bodyBytes.Length);
 
-            /*
-             * Forward to GatewayService.
-             */
-
-            upstream = await _gatewayService.ForwardAsync(
-                HttpContext,
-                cancellationToken);
+            upstream =
+                await _gatewayService.ForwardAsync(
+                    HttpContext,
+                    cancellationToken);
 
             Response.StatusCode =
                 (int)upstream.StatusCode;
-
-            CopyHeaders(upstream);
 
             var contentType =
                 upstream.Content.Headers.ContentType?.ToString();
 
             if (!string.IsNullOrWhiteSpace(contentType))
             {
-                Response.ContentType = contentType;
+                Response.ContentType =
+                    contentType;
             }
 
-            /*
-             * SSE / streaming response.
-             */
-
-            if (
-                contentType != null &&
+            if (contentType != null &&
                 contentType.Contains(
                     "text/event-stream",
-                    StringComparison.OrdinalIgnoreCase)
-            )
+                    StringComparison.OrdinalIgnoreCase))
             {
+                // Streaming path remains unchanged.
+                CopyHeaders(upstream);
+
                 Response.Headers.Append(
                     "Cache-Control",
                     "no-cache");
@@ -131,18 +143,57 @@ public class OpenAIController : ControllerBase
                 Response.Headers.Append(
                     "X-Accel-Buffering",
                     "no");
-            }
 
-            await Response.StartAsync(
-                cancellationToken);
-
-            await using var upstreamStream =
-                await upstream.Content.ReadAsStreamAsync(
+                await Response.StartAsync(
                     cancellationToken);
 
-            await _streamProcessor.ProcessAsync(
-                upstreamStream,
-                Response.Body,
+                await using var upstreamStream =
+                    await upstream.Content.ReadAsStreamAsync(
+                        cancellationToken);
+
+                await _streamProcessor.ProcessAsync(
+                    upstreamStream,
+                    Response.Body,
+                    cancellationToken);
+
+                await Response.Body.FlushAsync(
+                    cancellationToken);
+
+                return new EmptyResult();
+            }
+
+            // Non-streaming JSON response.
+            var upstreamBody =
+                await upstream.Content.ReadAsStringAsync(
+                    cancellationToken);
+
+            if (webSearchResponse != null &&
+                webSearchResponse.Results.Count > 0)
+            {
+                upstreamBody =
+                    AddWebSearchSources(
+                        upstreamBody,
+                        webSearchResponse);
+            }
+
+            CopyHeaders(
+                upstream,
+                removeContentLength: true);
+
+            Response.Headers.Remove(
+                "transfer-encoding");
+
+            Response.Headers.Remove(
+                "content-length");
+
+            var responseBytes =
+                Encoding.UTF8.GetBytes(upstreamBody);
+
+            Response.ContentLength =
+                responseBytes.Length;
+
+            await Response.Body.WriteAsync(
+                responseBytes,
                 cancellationToken);
 
             await Response.Body.FlushAsync(
@@ -219,13 +270,93 @@ public class OpenAIController : ControllerBase
         }
     }
 
+    private static string AddWebSearchSources(
+        string upstreamBody,
+        WebSearchResponse webSearchResponse)
+    {
+        if (string.IsNullOrWhiteSpace(upstreamBody))
+            return upstreamBody;
+
+        JsonNode? root;
+
+        try
+        {
+            root =
+                JsonNode.Parse(upstreamBody);
+        }
+        catch
+        {
+            return upstreamBody;
+        }
+
+        if (root is not JsonObject rootObject)
+            return upstreamBody;
+
+        var sources =
+            new JsonArray();
+
+        var sourceNumber = 0;
+
+        foreach (var result in webSearchResponse.Results)
+        {
+            if (string.IsNullOrWhiteSpace(result.Url))
+                continue;
+
+            sourceNumber++;
+
+            var source =
+                new JsonObject
+                {
+                    ["id"] = sourceNumber,
+                    ["title"] =
+                        result.Title ?? string.Empty,
+                    ["url"] =
+                        result.Url,
+                    ["engine"] =
+                        string.IsNullOrWhiteSpace(result.Engine)
+                            ? null
+                            : result.Engine
+                };
+
+            sources.Add(source);
+        }
+
+        if (sources.Count == 0)
+            return upstreamBody;
+
+        rootObject["web_search"] =
+            new JsonObject
+            {
+                ["query"] =
+                    webSearchResponse.Query,
+
+                ["sources"] =
+                    sources
+            };
+
+        return rootObject.ToJsonString(
+            new JsonSerializerOptions
+            {
+                WriteIndented = false
+            });
+    }
+
     private void CopyHeaders(
-        HttpResponseMessage response)
+        HttpResponseMessage response,
+        bool removeContentLength = false)
     {
         foreach (var header in response.Headers)
         {
             if (IsHopByHop(header.Key))
                 continue;
+
+            if (removeContentLength &&
+                header.Key.Equals(
+                    "Content-Length",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
 
             Response.Headers.TryAdd(
                 header.Key,
@@ -237,6 +368,14 @@ public class OpenAIController : ControllerBase
             if (IsHopByHop(header.Key))
                 continue;
 
+            if (removeContentLength &&
+                header.Key.Equals(
+                    "Content-Length",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             Response.Headers.TryAdd(
                 header.Key,
                 header.Value.ToArray());
@@ -244,6 +383,12 @@ public class OpenAIController : ControllerBase
 
         Response.Headers.Remove(
             "transfer-encoding");
+
+        if (removeContentLength)
+        {
+            Response.Headers.Remove(
+                "content-length");
+        }
     }
 
     private static bool IsHopByHop(

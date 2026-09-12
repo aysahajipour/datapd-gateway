@@ -28,6 +28,9 @@ public class OpenAIChatRequest
     [JsonPropertyName("stream")]
     public bool Stream { get; set; }
 
+    [JsonPropertyName("web_search")]
+    public bool WebSearch { get; set; }
+
     [JsonPropertyName("stop")]
     public JsonElement? Stop { get; set; }
 

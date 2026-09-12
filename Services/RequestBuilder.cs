@@ -237,6 +237,39 @@ public class RequestBuilder : IRequestBuilder
                     modelOverride);
             }
 
+            if (request.TryGetValue("messages", out var messagesElement) &&
+                messagesElement.ValueKind == JsonValueKind.Array)
+            {
+                var messages =
+                    messagesElement.EnumerateArray().ToList();
+
+                _logger.LogWarning(
+                    "UPSTREAM CHAT DEBUG => MessagesCount={Count}",
+                    messages.Count);
+
+                for (var i = 0; i < messages.Count; i++)
+                {
+                    var role =
+                        messages[i].TryGetProperty("role", out var roleElement)
+                            ? roleElement.GetString()
+                            : null;
+
+                    var content =
+                        messages[i].TryGetProperty("content", out var contentElement)
+                            ? contentElement.GetString()
+                            : null;
+
+                    _logger.LogWarning(
+                        "UPSTREAM CHAT MESSAGE => Index={Index} Role={Role} ContentLength={Length} ContentPreview={Preview}",
+                        i,
+                        role,
+                        content?.Length ?? 0,
+                        string.IsNullOrWhiteSpace(content)
+                            ? ""
+                            : content[..Math.Min(content.Length, 300)]);
+                }
+            }
+
             var result =
                 JsonSerializer.Serialize(request);
 

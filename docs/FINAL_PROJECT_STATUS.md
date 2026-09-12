@@ -1,8 +1,8 @@
 # DataPdAI.Gateway — Final Project Status
 
-**Branch:** `main`  
-**Last pushed HEAD:** `33c2dd63a4880a4ab864fd1cd1092024156772f0`  
-**Working tree:** Contains production-readiness fixes (not committed)  
+**Branch:** `main`
+**Last pushed HEAD:** `33c2dd63a4880a4ab864fd1cd1092024156772f0`
+**Working tree:** Contains production-readiness fixes (not committed)
 **Application / production server changed by this session:** documentation + local repo only — **no prod deploy**
 
 ---
@@ -49,8 +49,8 @@ Do **not** treat any category as “100% production verified” without server +
 
 ## CURRENT STATE
 
-Repository is ready to commit as a production-oriented Gateway release candidate.  
-Production host still runs older image until redeployed from the new SHA.  
+Repository is ready to commit as a production-oriented Gateway release candidate.
+Production host still runs older image until redeployed from the new SHA.
 Frontend SPA not in this workspace.
 
 ## WHAT IS DONE (code)
@@ -63,11 +63,11 @@ Commit/push/redeploy; live E2E; frontend; ops hardening.
 
 ## NEXT
 
-1. Approve commit + push  
-2. Build/push image from SHA  
-3. Redeploy Gateway; smoke § SERVER checklist  
-4. Wire/verify Api `AI__*`  
-5. Frontend via Api only  
+1. Approve commit + push
+2. Build/push image from SHA
+3. Redeploy Gateway; smoke § SERVER checklist
+4. Wire/verify Api `AI__*`
+5. Frontend via Api only
 
 ## RELATED DOCS
 

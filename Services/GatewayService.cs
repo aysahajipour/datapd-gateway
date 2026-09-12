@@ -118,6 +118,19 @@ public class GatewayService : IGatewayService
 
 
 
+        foreach (var node in candidateNodes)
+        {
+            _logger.LogWarning(
+                "NODE AVAILABILITY DEBUG => Node={Node} Healthy={Healthy} Circuit={Circuit} Active={Active} Max={Max} Available={Available} CanExecute={CanExecute}",
+                node.Name,
+                node.IsHealthy,
+                node.CircuitState,
+                node.ActiveRequests,
+                node.MaxConcurrentRequests,
+                _nodeManager.IsAvailable(node),
+                _circuitBreaker.CanExecute(node));
+        }
+
         var routingNodes =
             candidateNodes
                 .Where(node =>

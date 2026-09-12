@@ -1,3 +1,9 @@
+# DataPD Gateway
+
+Part of the DataPD project. See [architecture](docs/ARCHITECTURE.md).
+
+Local development branch: `codex/stage-02-local`. No server deployment is configured by this change.
+
 # DataPdAI.Gateway
 
 Production ASP.NET Core 8 **inference gateway**: OpenAI-compatible `/v1/chat/completions` in front of vLLM (or other OpenAI-compatible) nodes.

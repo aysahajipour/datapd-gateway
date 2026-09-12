@@ -1,6 +1,6 @@
 # DataPdAI.Gateway — Production Remaining Tasks
 
-Statuses reflect **repository code after current working-tree fixes**.  
+Statuses reflect **repository code after current working-tree fixes**.
 Live deployment verification: **[REQUIRES SERVER]** · SPA: **[REQUIRES FRONTEND REPOSITORY]** · Edge/TLS/firewall/backup: **[OPS ONLY]**
 
 ---

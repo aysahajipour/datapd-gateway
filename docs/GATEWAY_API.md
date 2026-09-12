@@ -1,6 +1,6 @@
 # DataPdAI.Gateway — Integration Contract (OpenAI-compatible)
 
-For **BFF / server-side clients** (DataPdAI.Api, backend services, trusted tools).  
+For **BFF / server-side clients** (DataPdAI.Api, backend services, trusted tools).
 **Browser frontends must NOT call Gateway with a shared production API key.** Prefer: Browser → DataPdAI.Api → Gateway.
 
 **[CODE VERIFIED]** against current working tree. Live host behavior: **[REQUIRES SERVER]** / historically smoke-tested separately.
@@ -108,7 +108,7 @@ Unknown undeclared JSON properties are **not** preserved (DTO rebuild).
 
 ## Rate limiting
 
-Per authenticated API key id (`key:{guid}`); else per IP.  
+Per authenticated API key id (`key:{guid}`); else per IP.
 Headers: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `Retry-After` on 429.
 
 ---
