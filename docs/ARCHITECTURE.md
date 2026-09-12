@@ -24,3 +24,8 @@ Do not mix business logic into HTML or controllers. Add new behavior to its owni
 - https://github.com/aysahajipour/datapd-platform
 - https://github.com/aysahajipour/datapd-gateway
 - https://github.com/aysahajipour/datapd-benchmark
+
+
+## Stage 3 conversation lifecycle
+
+See [STAGE-03.md](STAGE-03.md) for transport, application and SQL infrastructure boundaries, retry contracts, cancellation and responsive checks.

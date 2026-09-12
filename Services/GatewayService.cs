@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using DataPdAI.Gateway.Exceptions;
 using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Metrics;
@@ -202,6 +202,7 @@ public class GatewayService : IGatewayService
         _metrics.RecordRequest();
 
         _gatewayMetrics.RequestStarted();
+        var streamOwnsCapacity = false;
 
 
 
@@ -385,6 +386,16 @@ public class GatewayService : IGatewayService
                         _logger.LogInformation(
                             "Streaming from Node={Node} without buffering the upstream body",
                             node.Name);
+
+                        response.Content = new DataPdAI.Gateway.Streaming.StreamLifetimeContent(response.Content, () =>
+                        {
+                            _nodeManager.DecrementActiveRequests(node.Name);
+                            _metrics.DecrementActiveRequests();
+                            _gatewayMetrics.RequestFinished();
+                            _requestQueue.Exit();
+                        });
+                        activeRequest = false;
+                        streamOwnsCapacity = true;
 
                         return response;
                     }
@@ -626,10 +637,11 @@ public class GatewayService : IGatewayService
         finally
         {
 
-            _gatewayMetrics.RequestFinished();
-
-
-            _requestQueue.Exit();
+            if (!streamOwnsCapacity)
+            {
+                _gatewayMetrics.RequestFinished();
+                _requestQueue.Exit();
+            }
 
         }
 

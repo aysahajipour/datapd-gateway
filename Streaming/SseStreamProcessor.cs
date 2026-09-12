@@ -1,4 +1,4 @@
-﻿using System.Buffers;
+using System.Buffers;
 using System.Text;
 using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Models;
@@ -37,6 +37,8 @@ public sealed class SseStreamProcessor : IStreamProcessor
 
         var buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
         var leftover = new StringBuilder();
+        var decoder = Encoding.UTF8.GetDecoder();
+        var chars = new char[Encoding.UTF8.GetMaxCharCount(buffer.Length)];
         UsageTokenInfo? usage = null;
         long totalBytes = 0;
         var firstChunk = true;
@@ -57,7 +59,8 @@ public sealed class SseStreamProcessor : IStreamProcessor
 
                 totalBytes += read;
 
-                leftover.Append(Encoding.UTF8.GetString(buffer, 0, read));
+                var decoded = decoder.GetChars(buffer, 0, read, chars, 0, flush: false);
+                leftover.Append(chars, 0, decoded);
                 usage = DrainSseLines(leftover, usage);
 
                 await response.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
