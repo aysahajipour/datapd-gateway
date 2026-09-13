@@ -81,7 +81,7 @@ public sealed class MemoryApiKeyStore : IApiKeyStore
 
 
             apiKey.AllowedModels.Add(
-                "Qwen/Qwen3-4B-AWQ");
+                "Qwen/Qwen3-14B-AWQ");
 
 
             _keys.TryAdd(
