@@ -444,10 +444,19 @@ using (var scope = app.Services.CreateScope())
         scope.ServiceProvider
             .GetRequiredService<GatewayDbContext>();
 
-    await DatabaseSeeder.SeedAsync(
-        dbContext,
-        scope.ServiceProvider.GetRequiredService<ILoggerFactory>()
-            .CreateLogger("DatabaseSeeder"));
+    // Local demos can retain their explicitly configured model catalog across restarts.
+    // Existing deployments keep the previous seeding behavior by default.
+    if (builder.Configuration.GetValue<bool>("Database:SeedOnStartup", true))
+    {
+        await DatabaseSeeder.SeedAsync(
+            dbContext,
+            scope.ServiceProvider.GetRequiredService<ILoggerFactory>()
+                .CreateLogger("DatabaseSeeder"));
+    }
+    else
+    {
+        await dbContext.Database.MigrateAsync();
+    }
 
     var nodeManager =
         scope.ServiceProvider
