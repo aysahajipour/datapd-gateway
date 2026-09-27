@@ -3,36 +3,32 @@ using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Models;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace DataPdAI.Gateway.Services;
 
 public class NodeManager : INodeManager
 {
-    private const string DefaultModel = "Qwen/Qwen3-4B-AWQ";
-
     private readonly ConcurrentDictionary<string, GpuNode> _nodes =
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly ILogger<NodeManager> _logger;
+    private readonly string _defaultModel;
 
     public IReadOnlyList<GpuNode> Nodes =>
         _nodes.Values.ToList();
 
     public NodeManager(
         IOptions<ClusterOptions> clusterOptions,
+        IOptions<GatewayOptions> gatewayOptions,
         INodeFactory nodeFactory,
-        IServiceScopeFactory scopeFactory,
-        ILogger<NodeManager> logger)
+        IServiceScopeFactory scopeFactory)
     {
         _scopeFactory = scopeFactory;
-        _logger = logger;
+        _defaultModel = gatewayOptions.Value.DefaultModel ?? string.Empty;
 
-        _logger.LogInformation(
-            "Cluster nodes from config: {Count}",
-            clusterOptions.Value.Nodes.Count);
+        Console.WriteLine(
+            $"Cluster nodes from config: {clusterOptions.Value.Nodes.Count}");
 
         foreach (var node in clusterOptions.Value.Nodes)
         {
@@ -44,21 +40,19 @@ public class NodeManager : INodeManager
                 gpuNode.Name,
                 gpuNode);
 
-            _logger.LogInformation(
-                "Node loaded {Name} {BaseUrl}",
-                gpuNode.Name,
-                gpuNode.BaseUrl);
+            Console.WriteLine(
+                $"Node loaded => {gpuNode.Name} | {gpuNode.BaseUrl}");
         }
 
-        _logger.LogInformation("Loaded nodes from config: {Count}", _nodes.Count);
+        Console.WriteLine(
+            $"Loaded Nodes Count: {_nodes.Count}");
 
         foreach (var n in _nodes.Values)
         {
-            _logger.LogInformation(
-                "NODE {Name} URL {BaseUrl} MODEL {Model}",
-                n.Name,
-                n.BaseUrl,
-                n.CurrentModel);
+            Console.WriteLine(
+                $"NODE: {n.Name} | " +
+                $"URL:{n.BaseUrl} | " +
+                $"MODEL:{n.CurrentModel}");
         }
     }
 
@@ -78,18 +72,10 @@ public class NodeManager : INodeManager
 
         foreach (var entity in entities)
         {
-            if (!IsSafeNodeBaseUrl(entity.BaseUrl))
-            {
-                _logger.LogWarning(
-                    "Skipping node {Name} because BaseUrl is invalid or unsupported",
-                    entity.Name);
-                continue;
-            }
-
             var gpuNode = new GpuNode
             {
                 Name = entity.Name,
-                BaseUrl = entity.BaseUrl.TrimEnd('/'),
+                BaseUrl = entity.BaseUrl,
                 Priority = entity.Priority,
                 Weight = entity.Weight,
                 CurrentLoad = entity.CurrentLoad,
@@ -101,20 +87,15 @@ public class NodeManager : INodeManager
                 LastHealthCheck =
                     entity.LastHeartbeat,
 
-                CurrentModel = DefaultModel
+                // Temporary:
+                // Currently running only this model.
+                CurrentModel = _defaultModel
             };
 
             // If EF loaded the related Models navigation,
             // prefer the active model from the database.
             var activeModel =
                 entity.Models?
-                    .FirstOrDefault(m =>
-                        m.IsActive &&
-                        string.Equals(
-                            m.Name,
-                            DefaultModel,
-                            StringComparison.OrdinalIgnoreCase))
-                ?? entity.Models?
                     .FirstOrDefault(m => m.IsActive);
 
             if (activeModel != null &&
@@ -128,16 +109,16 @@ public class NodeManager : INodeManager
                 gpuNode.Name,
                 gpuNode);
 
-            _logger.LogInformation(
-                "DB node {Name} URL {BaseUrl} MODEL {Model} HEALTHY {Healthy} MAX {Max}",
-                gpuNode.Name,
-                gpuNode.BaseUrl,
-                gpuNode.CurrentModel,
-                gpuNode.IsHealthy,
-                gpuNode.MaxConcurrentRequests);
+            Console.WriteLine(
+                $"DB NODE => {gpuNode.Name} | " +
+                $"URL:{gpuNode.BaseUrl} | " +
+                $"MODEL:{gpuNode.CurrentModel} | " +
+                $"HEALTHY:{gpuNode.IsHealthy} | " +
+                $"MAX:{gpuNode.MaxConcurrentRequests}");
         }
 
-        _logger.LogInformation("Loaded nodes from database: {Count}", _nodes.Count);
+        Console.WriteLine(
+            $"Loaded Nodes From Database: {_nodes.Count}");
     }
 
     public IReadOnlyList<GpuNode> GetAllNodes()
@@ -147,6 +128,18 @@ public class NodeManager : INodeManager
 
     public IReadOnlyList<GpuNode> GetHealthyNodes()
     {
+        foreach (var node in _nodes.Values)
+        {
+            Console.WriteLine(
+                $"HEALTH DEBUG => " +
+                $"{node.Name} | " +
+                $"Healthy={node.IsHealthy} | " +
+                $"Model={node.CurrentModel} | " +
+                $"Active={node.ActiveRequests} | " +
+                $"Max={node.MaxConcurrentRequests} | " +
+                $"Circuit={node.CircuitState}");
+        }
+
         return _nodes.Values
             .Where(node =>
                 node.IsHealthy &&
@@ -167,6 +160,14 @@ public class NodeManager : INodeManager
 
     public bool IsAvailable(GpuNode node)
     {
+        Console.WriteLine(
+            $"ISAVAILABLE DEBUG => " +
+            $"{node.Name} | " +
+            $"Healthy={node.IsHealthy} | " +
+            $"Circuit={node.CircuitState} | " +
+            $"Max={node.MaxConcurrentRequests} | " +
+            $"Active={node.ActiveRequests}");
+
         var healthy =
             node.IsHealthy;
 
@@ -180,11 +181,22 @@ public class NodeManager : INodeManager
             node.ActiveRequests <
             node.MaxConcurrentRequests;
 
-        return
+        var available =
             healthy &&
             circuitClosed &&
             hasCapacity &&
             belowLimit;
+
+        Console.WriteLine(
+            $"ISAVAILABLE RESULT => " +
+            $"{node.Name} | " +
+            $"Healthy={healthy} | " +
+            $"CircuitClosed={circuitClosed} | " +
+            $"HasCapacity={hasCapacity} | " +
+            $"BelowLimit={belowLimit} | " +
+            $"AVAILABLE={available}");
+
+        return available;
     }
 
     public void UpdateHealth(
@@ -211,6 +223,13 @@ public class NodeManager : INodeManager
             node.LastHealthCheck =
                 checkedAt;
         }
+
+        Console.WriteLine(
+            $"HEALTH UPDATE => " +
+            $"{node.Name} | " +
+            $"Healthy={node.IsHealthy} | " +
+            $"Latency={node.AverageLatency}ms | " +
+            $"Model={node.CurrentModel}");
     }
 
     public void ReportSuccess(
@@ -268,6 +287,12 @@ public class NodeManager : INodeManager
         }
 
         node.IncrementActiveRequests();
+
+        Console.WriteLine(
+            $"ACTIVE REQUEST +1 => " +
+            $"{node.Name} | " +
+            $"Active={node.ActiveRequests} | " +
+            $"Max={node.MaxConcurrentRequests}");
     }
 
     public void DecrementActiveRequests(
@@ -281,6 +306,12 @@ public class NodeManager : INodeManager
         }
 
         node.DecrementActiveRequests();
+
+        Console.WriteLine(
+            $"ACTIVE REQUEST -1 => " +
+            $"{node.Name} | " +
+            $"Active={node.ActiveRequests} | " +
+            $"Max={node.MaxConcurrentRequests}");
     }
 
     public void UpdateLatency(
@@ -335,22 +366,5 @@ public class NodeManager : INodeManager
             node.QueueLength =
                 queueLength;
         }
-    }
-
-    public static bool IsSafeNodeBaseUrl(string? baseUrl)
-    {
-        if (string.IsNullOrWhiteSpace(baseUrl))
-            return false;
-
-        if (!Uri.TryCreate(baseUrl.Trim(), UriKind.Absolute, out var uri))
-            return false;
-
-        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
-            return false;
-
-        if (!string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Fragment))
-            return false;
-
-        return true;
     }
 }

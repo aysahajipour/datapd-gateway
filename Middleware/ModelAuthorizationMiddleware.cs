@@ -90,7 +90,7 @@ public sealed class ModelAuthorizationMiddleware
 
 
         if (string.IsNullOrWhiteSpace(requestedModel) ||
-            !IsModelAllowed(client.AllowedModels, requestedModel))
+            !client.AllowedModels.Contains(requestedModel))
         {
 
             _logger.LogWarning(
@@ -128,27 +128,5 @@ public sealed class ModelAuthorizationMiddleware
 
         await _next(context);
 
-    }
-
-    /// <summary>
-    /// Empty AllowedModels means no models are permitted for that API key client.
-    /// Matching is case-insensitive.
-    /// </summary>
-    public static bool IsModelAllowed(
-        IEnumerable<string>? allowedModels,
-        string? requestedModel)
-    {
-        if (string.IsNullOrWhiteSpace(requestedModel))
-            return false;
-
-        if (allowedModels is null)
-            return false;
-
-        return allowedModels.Any(allowed =>
-            !string.IsNullOrWhiteSpace(allowed) &&
-            string.Equals(
-                allowed.Trim(),
-                requestedModel.Trim(),
-                StringComparison.OrdinalIgnoreCase));
     }
 }

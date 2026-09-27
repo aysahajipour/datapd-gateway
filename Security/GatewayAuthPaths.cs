@@ -18,6 +18,7 @@ public static class GatewayAuthPaths
                || path.StartsWithSegments("/health")
                || path.StartsWithSegments("/metrics")
                || path.StartsWithSegments("/api/auth")
+               || path.StartsWithSegments("/api/me")
                // Admin JWT surfaces (Authorize Admin on controllers)
                || path.StartsWithSegments("/api/admin")
                || path.StartsWithSegments("/api/nodes")

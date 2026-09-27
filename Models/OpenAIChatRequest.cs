@@ -3,11 +3,6 @@ using System.Text.Json.Serialization;
 
 namespace DataPdAI.Gateway.Models;
 
-/// <summary>
-/// OpenAI-compatible chat completion request fields that Gateway deserializes
-/// and re-serializes when forwarding to vLLM. Unknown extra properties are not
-/// preserved (model binding only binds declared members).
-/// </summary>
 public class OpenAIChatRequest
 {
     [JsonPropertyName("model")]
@@ -18,6 +13,9 @@ public class OpenAIChatRequest
 
     [JsonPropertyName("max_tokens")]
     public int? MaxTokens { get; set; }
+
+    [JsonPropertyName("max_completion_tokens")]
+    public int? MaxCompletionTokens { get; set; }
 
     [JsonPropertyName("temperature")]
     public double? Temperature { get; set; }
@@ -46,14 +44,17 @@ public class OpenAIChatRequest
     [JsonPropertyName("response_format")]
     public JsonElement? ResponseFormat { get; set; }
 
-    [JsonPropertyName("seed")]
-    public long? Seed { get; set; }
-
-    [JsonPropertyName("user")]
-    public string? User { get; set; }
+    [JsonPropertyName("stream_options")]
+    public JsonElement? StreamOptions { get; set; }
 
     [JsonPropertyName("chat_template_kwargs")]
     public Dictionary<string, JsonElement>? ChatTemplateKwargs { get; set; }
+
+    /// <summary>
+    /// Preserves any additional OpenAI fields not explicitly modeled above.
+    /// </summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 public class OpenAIChatMessage
@@ -63,6 +64,9 @@ public class OpenAIChatMessage
 
     [JsonPropertyName("content")]
     public string? Content { get; set; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 public class OpenAIChatResponse

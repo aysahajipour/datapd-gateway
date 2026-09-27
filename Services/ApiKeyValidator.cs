@@ -5,15 +5,47 @@ namespace DataPdAI.Gateway.Services;
 
 public sealed class ApiKeyValidator : IApiKeyValidator
 {
-    private readonly IApiKeyService _apiKeys;
+    private readonly IApiKeyRepository _repository;
 
-    public ApiKeyValidator(IApiKeyService apiKeys)
+    public ApiKeyValidator(
+        IApiKeyRepository repository)
     {
-        _apiKeys = apiKeys;
+        _repository = repository;
     }
 
-    public Task<ApiKeyEntity?> ValidateAsync(
+    public async Task<ApiKeyEntity?> ValidateAsync(
         string apiKey,
-        CancellationToken cancellationToken = default) =>
-        _apiKeys.ValidateAsync(apiKey, cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            return null;
+        }
+
+        var hash = ApiKeyHasher.ComputeHash(apiKey);
+
+        var entity =
+            await _repository.GetByHashAsync(
+                hash,
+                cancellationToken);
+
+        if (entity == null)
+        {
+            return null;
+        }
+
+        if (!entity.IsActive)
+        {
+            return null;
+        }
+
+        entity.LastUsedAt = DateTime.UtcNow;
+
+        await _repository.UpdateAsync(
+            entity,
+            cancellationToken);
+
+        return entity;
+    }
+
 }

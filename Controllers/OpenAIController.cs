@@ -35,11 +35,16 @@ public class OpenAIController : ControllerBase
         CancellationToken cancellationToken)
     {
         HttpContext.Items["Model"] = request.Model;
+        HttpContext.Items["IsStreaming"] = request.Stream;
 
         HttpResponseMessage? upstream = null;
 
         try
         {
+            _logger.LogInformation(
+                "MODEL FROM CONTROLLER => {Model}",
+                request.Model);
+
             /*
              * IMPORTANT:
              *
@@ -54,7 +59,6 @@ public class OpenAIController : ControllerBase
              * a non-empty JSON body.
              */
 
-            // CamelCase + omit nulls so optional OpenAI fields are only forwarded when set.
             var rebuiltBody = System.Text.Json.JsonSerializer.Serialize(
                 request,
                 new System.Text.Json.JsonSerializerOptions
@@ -64,11 +68,6 @@ public class OpenAIController : ControllerBase
                     DefaultIgnoreCondition =
                         System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
                 });
-
-            _logger.LogDebug(
-                "Rebuilt chat request body for model {Model} ({Length} bytes).",
-                request.Model,
-                rebuiltBody.Length);
 
             /*
              * Replace the consumed request body with a fresh stream.
@@ -88,9 +87,12 @@ public class OpenAIController : ControllerBase
 
             Request.Body.Position = 0;
 
-            _logger.LogDebug(
-                "REQUEST BODY RESTORED => {Length} bytes",
-                bodyBytes.Length);
+            _logger.LogInformation(
+                "OpenAI request accepted Model={Model} Stream={Stream} BodyLength={Length} RequestId={RequestId}",
+                request.Model,
+                request.Stream,
+                bodyBytes.Length,
+                HttpContext.TraceIdentifier);
 
             /*
              * Forward to GatewayService.

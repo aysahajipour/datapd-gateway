@@ -1,5 +1,6 @@
 using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Services;
+using DataPdAI.Gateway.Services.Sms;
 using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Metrics;
 using DataPdAI.Gateway.Middleware;
@@ -10,7 +11,10 @@ using DataPdAI.Gateway.Streaming;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using System.Net;
 using System.Text;
 
 using Prometheus;
@@ -18,9 +22,7 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Local file then environment — env must win for ConnectionStrings etc.
 builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true);
-builder.Configuration.AddEnvironmentVariables();
 
 // ==================================================
 // Serilog
@@ -59,6 +61,12 @@ builder.Services.Configure<RateLimitOptions>(
 builder.Services.Configure<ApiKeyOptions>(
     builder.Configuration.GetSection("ApiKey"));
 
+builder.Services.Configure<SmsOptions>(
+    builder.Configuration.GetSection(SmsOptions.SectionName));
+
+builder.Services.Configure<OtpOptions>(
+    builder.Configuration.GetSection(OtpOptions.SectionName));
+
 builder.Services.Configure<GoogleAuthenticationOptions>(
     builder.Configuration.GetSection(GoogleAuthenticationOptions.SectionName));
 
@@ -75,18 +83,12 @@ var swaggerOptions = builder.Configuration
 
 if (builder.Environment.IsProduction())
 {
-    var apiKeyEnabled = builder.Configuration.GetValue("ApiKey:Enabled", true);
-    if (!apiKeyEnabled)
+    // OTP without a live SMS transport means nobody can register or reset a password.
+    if (builder.Configuration.GetValue("Otp:Enabled", false) &&
+        !builder.Configuration.GetValue("Sms:Enabled", false))
     {
         throw new InvalidOperationException(
-            "ApiKey:Enabled must be true in Production.");
-    }
-
-    var gatewayDatabase = builder.Configuration.GetConnectionString("GatewayDatabase");
-    if (string.IsNullOrWhiteSpace(gatewayDatabase))
-    {
-        throw new InvalidOperationException(
-            "ConnectionStrings:GatewayDatabase is required in Production.");
+            "Otp:Enabled=true requires Sms:Enabled=true in Production.");
     }
 }
 
@@ -94,17 +96,7 @@ if (builder.Environment.IsProduction())
 // ASP.NET Core
 // ==================================================
 
-builder.Services.AddProblemDetails(options =>
-{
-    options.CustomizeProblemDetails = context =>
-    {
-        if (!builder.Environment.IsDevelopment())
-        {
-            context.ProblemDetails.Detail = null;
-            context.ProblemDetails.Instance = null;
-        }
-    };
-});
+builder.Services.AddProblemDetails();
 
 var corsOrigins =
     builder.Configuration
@@ -136,6 +128,7 @@ builder.Services.AddCors(options =>
         }
         else
         {
+            // Production with no configured origins: deny cross-origin by default.
             policy
                 .SetIsOriginAllowed(_ => false)
                 .AllowAnyHeader()
@@ -146,22 +139,14 @@ builder.Services.AddCors(options =>
 
 builder.Services.AddControllers();
 
+var jwtKey = JwtKeyValidator.Validate(
+    builder.Configuration["Jwt:Key"],
+    builder.Environment.IsDevelopment());
+
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
-        var jwtKey = builder.Configuration["Jwt:Key"];
-
-        if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 32)
-            throw new InvalidOperationException("Jwt:Key must be at least 32 characters.");
-
-        if (builder.Environment.IsProduction() &&
-            jwtKey.Contains("CHANGE_ME", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException(
-                "Jwt:Key must be replaced with a production secret.");
-        }
-
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuerSigningKey = true,
@@ -177,6 +162,37 @@ builder.Services
             ValidateLifetime = true,
             ClockSkew = TimeSpan.FromSeconds(30)
         };
+
+        // Inference clients send API keys via Bearer/X-API-Key. Those are not JWTs.
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var header = context.Request.Headers.Authorization.ToString();
+                if (header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                {
+                    var token = header["Bearer ".Length..].Trim();
+                    if (token.Count(c => c == '.') != 2)
+                        context.NoResult();
+                }
+
+                return Task.CompletedTask;
+            },
+            OnTokenValidated = async context =>
+            {
+                var jti = context.Principal?.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Jti)?.Value
+                    ?? context.Principal?.FindFirst("jti")?.Value;
+                if (string.IsNullOrWhiteSpace(jti))
+                    return;
+
+                var revocation = context.HttpContext.RequestServices
+                    .GetRequiredService<ITokenRevocationService>();
+                if (await revocation.IsRevokedAsync(jti, context.HttpContext.RequestAborted))
+                {
+                    context.Fail("Token has been revoked.");
+                }
+            }
+        };
     })
     .AddConfiguredGoogleAuthentication(builder.Configuration);
 
@@ -190,23 +206,9 @@ builder.Services.AddEndpointsApiExplorer();
 
 builder.Services.AddSwaggerGen(options =>
 {
-    // /v1/* uses API keys via Authorization: Bearer sk_live_...
-    options.AddSecurityDefinition(
-        "ApiKey",
-        new Microsoft.OpenApi.OpenApiSecurityScheme
-        {
-            Name = "Authorization",
-            Type = Microsoft.OpenApi.SecuritySchemeType.Http,
-            Scheme = "bearer",
-            BearerFormat = "API Key",
-            In = Microsoft.OpenApi.ParameterLocation.Header,
-            Description =
-                "Gateway API key for /v1/* endpoints. " +
-                "Paste the plaintext key only (Swagger adds Bearer). " +
-                "Example value: sk_live_..."
-        });
+    options.SchemaFilter<DataPdAI.Gateway.Services.SwaggerSchemaFilter>();
+    options.OperationFilter<DataPdAI.Gateway.Swagger.GatewaySwaggerAuthOperationFilter>();
 
-    // Admin surfaces use JWT with role Admin
     options.AddSecurityDefinition(
         "Bearer",
         new Microsoft.OpenApi.OpenApiSecurityScheme
@@ -216,21 +218,24 @@ builder.Services.AddSwaggerGen(options =>
             Scheme = "bearer",
             BearerFormat = "JWT",
             In = Microsoft.OpenApi.ParameterLocation.Header,
-            Description =
-                "Admin JWT for /api/admin/*, /api/nodes, /api/load-balancer, /admin/*. " +
-                "Obtain via POST /api/auth/login after Security:AdminEmails includes your email."
+            Description = "Enter your JWT token. Example: Bearer {token}"
         });
 
-    options.OperationFilter<DataPdAI.Gateway.Swagger.GatewaySwaggerAuthOperationFilter>();
+    options.AddSecurityRequirement(document =>
+        new Microsoft.OpenApi.OpenApiSecurityRequirement
+        {
+            [new Microsoft.OpenApi.OpenApiSecuritySchemeReference(
+                "Bearer",
+                document)] = new List<string>()
+        });
 });
-
 // ==================================================
 // Database
 // ==================================================
 
 builder.Services.AddDbContext<GatewayDbContext>(options =>
 {
-    options.UseSqlServer(
+    options.UseNpgsql(
         builder.Configuration
             .GetConnectionString("GatewayDatabase"));
 });
@@ -241,14 +246,52 @@ builder.Services.AddDbContext<GatewayDbContext>(options =>
 
 builder.Services.AddHttpClient("NodeClient", client =>
 {
-    client.Timeout = TimeSpan.FromSeconds(30);
+    var healthTimeout = builder.Configuration.GetValue("Gateway:HealthCheckIntervalSeconds", 5);
+    client.Timeout = TimeSpan.FromSeconds(Math.Clamp(healthTimeout, 5, 30));
 });
 
 builder.Services.AddHttpClient<IRequestProxy, RequestProxy>(
     client =>
     {
-        client.Timeout = TimeSpan.FromMinutes(5);
+        var timeout = builder.Configuration.GetValue("Gateway:RequestTimeoutSeconds", 120);
+        client.Timeout = TimeSpan.FromSeconds(Math.Max(30, timeout));
     });
+
+// ==================================================
+// Authentication: OTP / SMS / Google
+// ==================================================
+
+var smsOptions = builder.Configuration
+    .GetSection(SmsOptions.SectionName)
+    .Get<SmsOptions>() ?? new SmsOptions();
+
+// Real SMS.ir traffic only when Sms:Enabled=true AND Provider=SmsIr.
+// Otherwise DisabledSmsSender — nothing leaves the process and the app still starts.
+if (smsOptions.Enabled && smsOptions.IsLocalFileProvider)
+{
+    if (!builder.Environment.IsDevelopment())
+        throw new InvalidOperationException("LocalFile SMS is Development-only.");
+
+    builder.Services.AddSingleton<ISmsSender, LocalFileSmsSender>();
+}
+else if (smsOptions.Enabled && smsOptions.IsSmsIrProvider)
+{
+    if (string.IsNullOrWhiteSpace(smsOptions.ApiKey) || smsOptions.TemplateId is null or <= 0)
+    {
+        throw new InvalidOperationException(
+            "Sms:Enabled=true with Provider=SmsIr requires Sms:ApiKey and Sms:TemplateId (use env Sms__ApiKey).");
+    }
+
+    builder.Services.AddHttpClient<ISmsSender, SmsIrSender>((sp, client) =>
+    {
+        var sms = sp.GetRequiredService<IOptions<SmsOptions>>().Value;
+        client.Timeout = TimeSpan.FromSeconds(sms.TimeoutSeconds <= 0 ? 15 : sms.TimeoutSeconds);
+    });
+}
+else
+{
+    builder.Services.AddScoped<ISmsSender, DisabledSmsSender>();
+}
 
 // ==================================================
 // Gateway Core
@@ -257,6 +300,14 @@ builder.Services.AddHttpClient<IRequestProxy, RequestProxy>(
 builder.Services.AddScoped<IGatewayService, GatewayService>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<JwtService>();
+builder.Services.AddScoped<ITokenRevocationService, TokenRevocationService>();
+builder.Services.AddScoped<IOtpService, OtpService>();
+builder.Services.AddScoped<IPhoneLinkTicketService, PhoneLinkTicketService>();
+builder.Services.AddHttpClient(GoogleIdTokenValidator.HttpClientName, client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
+builder.Services.AddScoped<IGoogleIdTokenValidator, GoogleIdTokenValidator>();
 builder.Services.AddScoped<IGoogleAuthService, GoogleAuthService>();
 
 builder.Services.AddScoped<IUsageStore, UsageRepository>();
@@ -329,15 +380,9 @@ builder.Services.AddSingleton<
     IRequestBuilder,
     RequestBuilder>();
 
-builder.Services.AddHttpContextAccessor();
-
 builder.Services.AddSingleton<
     IResponseCapture,
     ResponseCapture>();
-
-builder.Services.AddSingleton<
-    IStreamUsageExtractor,
-    StreamUsageExtractor>();
 
 builder.Services.AddSingleton<
     IStreamProcessor,
@@ -421,8 +466,7 @@ using (var scope = app.Services.CreateScope())
 
     await DatabaseSeeder.SeedAsync(
         dbContext,
-        scope.ServiceProvider.GetRequiredService<ILoggerFactory>()
-            .CreateLogger("DatabaseSeeder"));
+        scope.ServiceProvider.GetRequiredService<IConfiguration>());
 
     var nodeManager =
         scope.ServiceProvider
@@ -440,14 +484,33 @@ app.Services
 // Middleware Pipeline
 // ==================================================
 
+app.UseForwardedHeaders(new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor |
+                       ForwardedHeaders.XForwardedProto |
+                       ForwardedHeaders.XForwardedHost,
+    KnownNetworks = { new Microsoft.AspNetCore.HttpOverrides.IPNetwork(IPAddress.Parse("172.18.0.0"), 16) }
+});
+
 app.UseExceptionHandler();
 
-if (swaggerOptions.Enabled || app.Environment.IsDevelopment())
+var swaggerEnabled =
+    swaggerOptions.IsEnabledForEnvironment(
+        builder.Environment.IsDevelopment());
+
+if (swaggerEnabled)
 {
     app.UseSwagger();
-    app.UseSwaggerUI();
-}
 
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint(
+            "/swagger/v1/swagger.json",
+            "DataPdAI Gateway API v1");
+
+        options.RoutePrefix = "swagger";
+    });
+}
 app.UseSerilogRequestLogging();
 
 app.UseCors();
@@ -478,6 +541,12 @@ app.UseAuthorization();
 
 app.MapControllers();
 
-app.MapMetrics();
+var enableMetrics = builder.Configuration.GetValue("Gateway:EnableMetrics", false);
+if (enableMetrics)
+{
+    // Prometheus scrape endpoint. Keep off unless explicitly enabled;
+    // restrict by network when turned on.
+    app.MapMetrics();
+}
 
 app.Run();

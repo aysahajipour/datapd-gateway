@@ -18,10 +18,23 @@ public sealed class GoogleAuthenticationOptions
 
     public string FrontendRedirectUrl { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Optional Google Workspace `hd` allowlist. Empty allows any verified Google account.
+    /// </summary>
+    public string[] AllowedHostedDomains { get; set; } = Array.Empty<string>();
+
     public bool IsAvailable =>
         Enabled &&
         !string.IsNullOrWhiteSpace(ClientId) &&
         !string.IsNullOrWhiteSpace(ClientSecret);
+
+    /// <summary>
+    /// The Google Identity Services idToken flow only needs the client id — the browser
+    /// performs the authorization, so no client secret is involved.
+    /// </summary>
+    public bool IsIdTokenAvailable =>
+        Enabled &&
+        !string.IsNullOrWhiteSpace(ClientId);
 
     public string ResolvedCallbackPath =>
         string.IsNullOrWhiteSpace(CallbackPath)

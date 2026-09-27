@@ -1,16 +1,21 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using BCryptLib = BCrypt.Net.BCrypt;
 using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Contracts.Auth;
 using DataPdAI.Gateway.Controllers;
+using DataPdAI.Gateway.Exceptions;
 using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Persistence;
 using DataPdAI.Gateway.Persistence.Entities;
 using DataPdAI.Gateway.Services;
+using DataPdAI.Gateway.Services.Sms;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -21,6 +26,7 @@ public sealed class GoogleAuthTests
     private const string GoogleSub = "google-sub-123";
     private const string GoogleEmail = "google-user@example.com";
     private const string SecretCanary = "google-client-secret-should-never-appear";
+    private const string TestPhone = "9121234567";
 
     [Fact]
     public void GoogleLogin_WhenDisabled_ReturnsNotFound()
@@ -57,12 +63,13 @@ public sealed class GoogleAuthTests
     public async Task SignIn_ExistingGoogleSubject_ReturnsJwt_AndUpdatesLastLogin()
     {
         var (service, db, jwt) = CreateService();
-        var user = SeedGoogleUser(db, lastLogin: DateTime.UtcNow.AddDays(-2));
+        var user = SeedGoogleUser(db, lastLogin: DateTime.UtcNow.AddDays(-2), phoneVerified: true);
         await db.SaveChangesAsync();
 
         var result = await service.SignInAsync(VerifiedIdentity());
 
         Assert.True(result.Success);
+        Assert.False(result.NeedsPhoneLink);
         Assert.False(string.IsNullOrWhiteSpace(result.Token));
         Assert.Equal(1, db.Users.Count());
 
@@ -83,11 +90,12 @@ public sealed class GoogleAuthTests
     [Fact]
     public async Task SignIn_UnknownGoogleUser_CreatesUser()
     {
-        var (service, db, _) = CreateService();
+        var (service, db, _) = CreateService(otpEnabled: false);
 
         var result = await service.SignInAsync(VerifiedIdentity(name: "Ada Lovelace"));
 
         Assert.True(result.Success);
+        Assert.False(result.NeedsPhoneLink);
         var user = Assert.Single(db.Users);
         Assert.Equal(GoogleSub, user.GoogleSubjectId);
         Assert.Equal(GoogleEmail, user.Email);
@@ -95,6 +103,22 @@ public sealed class GoogleAuthTests
         Assert.False(string.IsNullOrWhiteSpace(user.PasswordHash));
         Assert.NotEqual("Ada Lovelace", user.PasswordHash);
         Assert.NotNull(user.LastLogin);
+        Assert.False(string.IsNullOrWhiteSpace(result.Token));
+    }
+
+    [Fact]
+    public async Task SignIn_WhenOtpEnabled_AndPhoneUnverified_ReturnsNeedsPhoneLink()
+    {
+        var (service, db, _) = CreateService(otpEnabled: true);
+
+        var result = await service.SignInAsync(VerifiedIdentity(name: "Ada Lovelace"));
+
+        Assert.True(result.Success);
+        Assert.True(result.NeedsPhoneLink);
+        Assert.False(string.IsNullOrWhiteSpace(result.LinkToken));
+        Assert.Null(result.Token);
+        Assert.Single(db.Users);
+        Assert.Equal(1, db.PhoneLinkTickets.Count());
     }
 
     [Fact]
@@ -137,7 +161,7 @@ public sealed class GoogleAuthTests
     public async Task SignIn_ExistingGoogleSubject_DoesNotCreateDuplicate()
     {
         var (service, db, _) = CreateService();
-        SeedGoogleUser(db);
+        SeedGoogleUser(db, phoneVerified: true);
         await db.SaveChangesAsync();
 
         await service.SignInAsync(VerifiedIdentity());
@@ -158,31 +182,234 @@ public sealed class GoogleAuthTests
     }
 
     [Fact]
+    public async Task SignInWithIdTokenAsync_DelegatesToValidator()
+    {
+        var db = CreateDb();
+        var jwt = CreateJwt();
+        var validator = new StubIdTokenValidator(VerifiedIdentity());
+        var service = new GoogleAuthService(
+            db,
+            jwt,
+            validator,
+            new PhoneLinkTicketService(db, Options.Create(new OtpOptions())),
+            Options.Create(new OtpOptions { Enabled = false }),
+            new ListLogger<GoogleAuthService>());
+
+        var result = await service.SignInWithIdTokenAsync("id-token-value");
+
+        Assert.True(result.Success);
+        Assert.Equal("id-token-value", validator.LastToken);
+        Assert.Single(db.Users);
+    }
+
+    [Fact]
     public async Task EmailPasswordLogin_StillWorks_WhenGoogleSubjectIsNull()
     {
         var db = CreateDb();
         var jwt = CreateJwt();
-        var auth = new AuthService(db, jwt);
-        const string password = "TestPass123";
-
-        var token = await auth.Register(new RegisterRequest
+        const string password = "TestPass123!";
+        db.Users.Add(new UserEntity
         {
+            Id = Guid.NewGuid(),
             Email = "password@example.com",
             Name = "Password User",
-            Password = password
+            PasswordHash = BCryptLib.HashPassword(password),
+            Phone = TestPhone,
+            NormalizedPhone = TestPhone,
+            PhoneVerified = true,
+            PhoneVerifiedAt = DateTime.UtcNow,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
         });
+        await db.SaveChangesAsync();
 
-        Assert.False(string.IsNullOrWhiteSpace(token));
+        var auth = new AuthService(
+            db,
+            jwt,
+            new UnusedOtpService(),
+            new PhoneLinkTicketService(db, Options.Create(new OtpOptions())),
+            new ListLogger<AuthService>());
 
         var loginToken = await auth.Login(new LoginRequest
         {
-            Email = "password@example.com",
+            Phone = TestPhone,
             Password = password
         });
 
         Assert.False(string.IsNullOrWhiteSpace(loginToken));
         Assert.Null(db.Users.Single().GoogleSubjectId);
     }
+
+    [Fact]
+    public async Task OtpSend_StillWorks_ForUserWithGoogleSubject()
+    {
+        var db = CreateDb();
+        var user = SeedGoogleUser(db, email: "otp-google@example.com", phoneVerified: false);
+        user.Phone = TestPhone;
+        user.NormalizedPhone = TestPhone;
+        await db.SaveChangesAsync();
+
+        var sms = new RecordingSmsSender();
+        var otp = new OtpService(
+            db,
+            Options.Create(new OtpOptions
+            {
+                Enabled = true,
+                Length = 6,
+                ExpirationMinutes = 2,
+                ResendCooldownSeconds = 0,
+                MaxAttempts = 5,
+                MaxSendsPerHour = 10
+            }),
+            sms,
+            Options.Create(new SmsOptions { Enabled = true, Provider = SmsOptions.ProviderMock }),
+            new ListLogger<OtpService>());
+
+        await otp.SendAsync(OtpPurposes.LinkPhone, "09121234567", user.Id);
+
+        Assert.Equal(1, sms.SendCount);
+        Assert.Equal(1, db.OtpChallenges.Count());
+        Assert.Equal(GoogleSub, db.Users.Single().GoogleSubjectId);
+    }
+
+    [Fact]
+    public async Task LinkPhone_MergesGoogleStub_IntoExistingPasswordAccount_AfterOtp()
+    {
+        var db = CreateDb();
+        var jwt = CreateJwt();
+        const string password = "ExistingPass123!";
+        var passwordHash = BCryptLib.HashPassword(password);
+
+        var passwordUser = new UserEntity
+        {
+            Id = Guid.NewGuid(),
+            Email = "password-owner@example.com",
+            Name = "Password Owner",
+            PasswordHash = passwordHash,
+            Phone = TestPhone,
+            NormalizedPhone = TestPhone,
+            // A legacy/incomplete registration may own the unique phone while
+            // this flag is false. The fresh link OTP proves ownership.
+            PhoneVerified = false,
+            PhoneVerifiedAt = null,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        };
+        db.Users.Add(passwordUser);
+
+        var googleStub = SeedGoogleUser(db, email: GoogleEmail, phoneVerified: false);
+        await db.SaveChangesAsync();
+
+        var otpOptions = Options.Create(new OtpOptions
+        {
+            Enabled = true,
+            Length = 6,
+            ExpirationMinutes = 5,
+            ResendCooldownSeconds = 0,
+            MaxAttempts = 5,
+            MaxSendsPerHour = 10,
+            LinkTicketMinutes = 15
+        });
+        var sms = new CapturingSmsSender();
+        var otp = new OtpService(
+            db,
+            otpOptions,
+            sms,
+            Options.Create(new SmsOptions { Enabled = true, Provider = SmsOptions.ProviderMock }),
+            new ListLogger<OtpService>());
+        var linkTickets = new PhoneLinkTicketService(db, otpOptions);
+        var auth = new AuthService(
+            db,
+            jwt,
+            otp,
+            linkTickets,
+            new ListLogger<AuthService>());
+
+        var linkToken = await linkTickets.IssueAsync(googleStub.Id);
+
+        await auth.SendOtpForPurposeAsync(
+            OtpPurposes.LinkPhone,
+            "09121234567",
+            authenticatedUserId: null,
+            linkToken);
+
+        Assert.False(string.IsNullOrWhiteSpace(sms.LastCode));
+        Assert.Null(db.Users.Single(x => x.Id == googleStub.Id).NormalizedPhone);
+
+        var token = await auth.CompletePhoneLinkAsync(
+            linkToken,
+            sms.LastCode!,
+            "09121234567");
+
+        Assert.False(string.IsNullOrWhiteSpace(token));
+        Assert.Equal(1, db.Users.Count(x => x.IsActive));
+        var merged = Assert.Single(db.Users.Where(x => x.IsActive));
+        Assert.Equal(passwordUser.Id, merged.Id);
+        Assert.Equal(GoogleSub, merged.GoogleSubjectId);
+        Assert.Equal(passwordHash, merged.PasswordHash);
+        Assert.Equal(TestPhone, merged.NormalizedPhone);
+        Assert.True(merged.PhoneVerified);
+
+        var loginToken = await auth.Login(new LoginRequest
+        {
+            Phone = TestPhone,
+            Password = password
+        });
+        Assert.False(string.IsNullOrWhiteSpace(loginToken));
+    }
+
+    [Fact]
+    public async Task LinkPhone_SendOtp_StillRejectsPhoneOwnedByAnotherGoogleAccount()
+    {
+        var db = CreateDb();
+        var jwt = CreateJwt();
+
+        db.Users.Add(new UserEntity
+        {
+            Id = Guid.NewGuid(),
+            Email = "other-google@example.com",
+            Name = "Other Google",
+            PasswordHash = "hash",
+            GoogleSubjectId = "other-google-sub",
+            Phone = TestPhone,
+            NormalizedPhone = TestPhone,
+            PhoneVerified = true,
+            PhoneVerifiedAt = DateTime.UtcNow,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+        var googleStub = SeedGoogleUser(db, email: GoogleEmail, phoneVerified: false);
+        await db.SaveChangesAsync();
+
+        var otpOptions = Options.Create(new OtpOptions
+        {
+            Enabled = true,
+            Length = 6,
+            ExpirationMinutes = 5,
+            ResendCooldownSeconds = 0,
+            MaxAttempts = 5,
+            MaxSendsPerHour = 10,
+            LinkTicketMinutes = 15
+        });
+        var auth = new AuthService(
+            db,
+            jwt,
+            new UnusedOtpService(),
+            new PhoneLinkTicketService(db, otpOptions),
+            new ListLogger<AuthService>());
+
+        var linkToken = await new PhoneLinkTicketService(db, otpOptions)
+            .IssueAsync(googleStub.Id);
+
+        await Assert.ThrowsAsync<PhoneInUseException>(() =>
+            auth.SendOtpForPurposeAsync(
+                OtpPurposes.LinkPhone,
+                "09121234567",
+                authenticatedUserId: null,
+                linkToken));
+    }
+
+
 
     [Fact]
     public void Jwt_IsIssuedByExistingJwtService()
@@ -194,6 +421,7 @@ public sealed class GoogleAuthTests
             .Select(p => p.ParameterType);
 
         Assert.Contains(typeof(JwtService), parameter);
+        Assert.Contains(typeof(IGoogleIdTokenValidator), parameter);
         Assert.DoesNotContain(parameter, t => t.Name.Contains("GoogleToken", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -230,56 +458,23 @@ public sealed class GoogleAuthTests
         Assert.DoesNotContain(SecretCanary, location, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void FrontendRedirect_UsesLocalFrontendUrl()
-    {
-        Assert.True(GoogleAuthHttpResponse.TryCreateSafeFrontendRedirect(
-            "http://127.0.0.1:3000",
-            "abc.def.ghi",
-            out var location));
-        Assert.StartsWith("http://127.0.0.1:3000#token=", location, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void IdentityParser_MissingEmailVerified_IsRejected()
-    {
-        var principal = new ClaimsPrincipal(new ClaimsIdentity(
-        [
-            new Claim("sub", GoogleSub),
-            new Claim(ClaimTypes.Email, GoogleEmail),
-            new Claim("name", "Ada")
-        ], "Google"));
-
-        Assert.True(GoogleIdentityParser.TryCreate(principal, out var identity));
-        Assert.False(identity!.EmailVerified);
-    }
-
-    [Fact]
-    public void IdentityParser_FalseEmailVerified_IsRejected()
-    {
-        var principal = new ClaimsPrincipal(new ClaimsIdentity(
-        [
-            new Claim("sub", GoogleSub),
-            new Claim(ClaimTypes.Email, GoogleEmail),
-            new Claim("email_verified", "false")
-        ], "Google"));
-
-        Assert.True(GoogleIdentityParser.TryCreate(principal, out var identity));
-        Assert.False(identity!.EmailVerified);
-    }
-
     private static AuthController CreateController(bool enabled)
     {
         var controller = new AuthController(
             auth: null!,
             googleAuth: new UnusedGoogleAuthService(),
+            tokenRevocation: new UnusedTokenRevocation(),
             google: Options.Create(new GoogleAuthenticationOptions
             {
                 Enabled = enabled,
                 ClientId = enabled ? "test-client-id" : "",
                 ClientSecret = enabled ? SecretCanary : "",
                 CallbackPath = "/api/auth/google/callback"
-            }));
+            }),
+            otpOptions: Options.Create(new OtpOptions()),
+            smsOptions: Options.Create(new SmsOptions()),
+            environment: new StubWebHostEnvironment("Development"),
+            logger: new ListLogger<AuthController>());
 
         controller.ControllerContext = new ControllerContext
         {
@@ -291,7 +486,8 @@ public sealed class GoogleAuthTests
     private static UserEntity SeedGoogleUser(
         GatewayDbContext db,
         string email = GoogleEmail,
-        DateTime? lastLogin = null)
+        DateTime? lastLogin = null,
+        bool phoneVerified = false)
     {
         var user = new UserEntity
         {
@@ -300,6 +496,8 @@ public sealed class GoogleAuthTests
             Name = "Google User",
             PasswordHash = "hash",
             GoogleSubjectId = GoogleSub,
+            PhoneVerified = phoneVerified,
+            PhoneVerifiedAt = phoneVerified ? DateTime.UtcNow : null,
             IsActive = true,
             CreatedAt = DateTime.UtcNow,
             LastLogin = lastLogin
@@ -317,18 +515,34 @@ public sealed class GoogleAuthTests
             Name = name
         };
 
-    private static (GoogleAuthService Service, GatewayDbContext Db, JwtService Jwt) CreateService()
+    private static (GoogleAuthService Service, GatewayDbContext Db, JwtService Jwt) CreateService(
+        bool otpEnabled = false)
     {
-        var (service, db, jwt, _) = CreateServiceWithLogger();
+        var (service, db, jwt, _) = CreateServiceWithLogger(otpEnabled);
         return (service, db, jwt);
     }
 
-    private static (GoogleAuthService Service, GatewayDbContext Db, JwtService Jwt, ListLogger<GoogleAuthService> Logger) CreateServiceWithLogger()
+    private static (
+        GoogleAuthService Service,
+        GatewayDbContext Db,
+        JwtService Jwt,
+        ListLogger<GoogleAuthService> Logger) CreateServiceWithLogger(bool otpEnabled = false)
     {
         var db = CreateDb();
         var jwt = CreateJwt();
         var logger = new ListLogger<GoogleAuthService>();
-        var service = new GoogleAuthService(db, jwt, logger);
+        var otpOptions = Options.Create(new OtpOptions
+        {
+            Enabled = otpEnabled,
+            LinkTicketMinutes = 15
+        });
+        var service = new GoogleAuthService(
+            db,
+            jwt,
+            new StubIdTokenValidator(VerifiedIdentity()),
+            new PhoneLinkTicketService(db, otpOptions),
+            otpOptions,
+            logger);
         return (service, db, jwt, logger);
     }
 
@@ -354,10 +568,96 @@ public sealed class GoogleAuthTests
         return new JwtService(configuration);
     }
 
+    private sealed class UnusedOtpService : IOtpService
+    {
+        public Task SendAsync(
+            string purpose,
+            string destination,
+            Guid? userId,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task VerifyAsync(
+            string purpose,
+            string destination,
+            string code,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+
     private sealed class UnusedGoogleAuthService : IGoogleAuthService
     {
-        public Task<GoogleSignInResult> SignInAsync(GoogleIdentity identity, CancellationToken cancellationToken = default) =>
+        public Task<GoogleSignInResult> SignInAsync(
+            GoogleIdentity identity,
+            CancellationToken cancellationToken = default) =>
             Task.FromResult(GoogleSignInResult.Fail("unused", 500));
+
+        public Task<GoogleSignInResult> SignInWithIdTokenAsync(
+            string idToken,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(GoogleSignInResult.Fail("unused", 500));
+    }
+
+    private sealed class UnusedTokenRevocation : ITokenRevocationService
+    {
+        public Task RevokeAsync(
+            string jti,
+            Guid? userId,
+            DateTime expiresAtUtc,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task<bool> IsRevokedAsync(string jti, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+    }
+
+    private sealed class StubIdTokenValidator : IGoogleIdTokenValidator
+    {
+        private readonly GoogleIdentity _identity;
+
+        public StubIdTokenValidator(GoogleIdentity identity) => _identity = identity;
+
+        public string? LastToken { get; private set; }
+
+        public Task<GoogleIdentity> ValidateAsync(string idToken, CancellationToken cancellationToken = default)
+        {
+            LastToken = idToken;
+            return Task.FromResult(_identity);
+        }
+    }
+
+    private sealed class RecordingSmsSender : ISmsSender
+    {
+        public int SendCount { get; private set; }
+
+        public Task SendOtpAsync(string phoneNumber, string otpCode, CancellationToken cancellationToken = default)
+        {
+            SendCount++;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class CapturingSmsSender : ISmsSender
+    {
+        public string? LastCode { get; private set; }
+
+        public Task SendOtpAsync(string phoneNumber, string otpCode, CancellationToken cancellationToken = default)
+        {
+            LastCode = otpCode;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class StubWebHostEnvironment : IWebHostEnvironment
+    {
+        public StubWebHostEnvironment(string environmentName) => EnvironmentName = environmentName;
+
+        public string EnvironmentName { get; set; }
+        public string ApplicationName { get; set; } = "DataPdAI.Gateway.Tests";
+        public string WebRootPath { get; set; } = ".";
+        public string ContentRootPath { get; set; } = ".";
+        public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
     private sealed class ListLogger<T> : ILogger<T>

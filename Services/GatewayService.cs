@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.Text.Json;
 using DataPdAI.Gateway.Exceptions;
 using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Metrics;
@@ -31,8 +32,6 @@ public class GatewayService : IGatewayService
     private readonly IResponseCapture _responseCapture;
 
     private readonly GatewayMetricsCollector _gatewayMetrics;
-
-
 
     public GatewayService(
         ILoadBalancer loadBalancer,
@@ -76,26 +75,16 @@ public class GatewayService : IGatewayService
         _logger = logger;
     }
 
-
-
-
     public async Task<HttpResponseMessage> ForwardAsync(
         HttpContext context,
         CancellationToken cancellationToken = default)
     {
-
         var model =
             await _modelParser.GetModelAsync(context);
-
-
-
 
         var candidateNodes =
             _modelRouter.GetCandidateNodes(
                 model ?? string.Empty);
-
-
-
 
         foreach (var node in candidateNodes)
         {
@@ -106,17 +95,10 @@ public class GatewayService : IGatewayService
                 node.CurrentModel);
         }
 
-
-
-
         if (candidateNodes.Count == 0)
         {
             throw new NoHealthyNodeException();
         }
-
-
-
-
 
         var routingNodes =
             candidateNodes
@@ -125,7 +107,6 @@ public class GatewayService : IGatewayService
                     _nodeManager.IsAvailable(node) &&
                     _circuitBreaker.CanExecute(node))
                 .ToList();
-
 
         if (routingNodes.Count == 0)
         {
@@ -136,35 +117,19 @@ public class GatewayService : IGatewayService
             throw new NoHealthyNodeException();
         }
 
-
-
-
-
         var selectedNode =
             _loadBalancer.SelectNode(
                 routingNodes);
-
-
-
-
 
         if (selectedNode == null)
         {
             throw new NoHealthyNodeException();
         }
 
-
-
-
-
         var nodes =
             new List<GpuNode>();
 
-
         nodes.Add(selectedNode);
-
-
-
 
         foreach (var node in routingNodes)
         {
@@ -174,35 +139,21 @@ public class GatewayService : IGatewayService
             }
         }
 
-
-
-
-
         if (!_requestQueue.TryEnter())
         {
             throw new QueueCapacityExceededException();
         }
 
-
-
-
         _metrics.RecordRequest();
 
         _gatewayMetrics.RequestStarted();
 
-
-
-
         try
         {
-
             bool executedNode = false;
-
-
 
             foreach (var node in nodes)
             {
-
                 if (!_circuitBreaker.CanExecute(node))
                 {
                     _logger.LogWarning(
@@ -212,51 +163,33 @@ public class GatewayService : IGatewayService
                     continue;
                 }
 
-
-
                 executedNode = true;
-
-
 
                 Stopwatch stopwatch =
                     Stopwatch.StartNew();
-
-
 
                 HttpRequestMessage? request = null;
 
                 bool activeRequest = false;
 
-
-
                 try
                 {
-
                     _nodeManager.IncrementActiveRequests(
                         node.Name);
 
-
                     _metrics.IncrementActiveRequests();
-
 
                     activeRequest = true;
 
-
-
-
-
                     context.Request.EnableBuffering();
-
-
 
                     if (context.Request.Body.CanSeek)
                     {
                         context.Request.Body.Position = 0;
                     }
 
-
-
-
+                    var isStreaming =
+                        DetectStreaming(context);
 
                     request =
                         await _requestBuilder.BuildAsync(
@@ -265,61 +198,35 @@ public class GatewayService : IGatewayService
                             node.CurrentModel,
                             cancellationToken);
 
-
-
-
-
-
                     _logger.LogInformation(
-                        "Proxying request to {Node} => {Url}",
+                        "Proxying request to {Node} => {Url} Streaming={Streaming} RequestId={RequestId}",
                         node.Name,
-                        node.BaseUrl);
-
-
-
-
-
+                        node.BaseUrl,
+                        isStreaming,
+                        context.TraceIdentifier);
 
                     var response =
                         await _requestProxy.SendAsync(
                             request,
                             cancellationToken);
 
-
-
-
-
-
                     if (!response.IsSuccessStatusCode)
                     {
-
                         _logger.LogWarning(
                             "Node {Node} returned {Status}",
                             node.Name,
                             response.StatusCode);
 
-
-
-
                         _nodeManager.ReportFailure(
                             node.Name);
-
-
 
                         _circuitBreaker.RecordFailure(
                             node);
 
-
-
                         _metrics.RecordFailure(
                             node.Name);
 
-
-
                         _gatewayMetrics.RequestFailed();
-
-
-
 
                         if (_retryPolicy.ShouldRetry(
                             response.StatusCode))
@@ -328,112 +235,56 @@ public class GatewayService : IGatewayService
                             continue;
                         }
 
-
-
                         return response;
                     }
 
+                    UsageTokenInfo usage;
+                    HttpResponseMessage responseToReturn;
+                    int statusCode;
 
-
-
-
-
-                    var isEventStream =
-                        response.Content.Headers.ContentType?.MediaType?
-                            .Contains("event-stream", StringComparison.OrdinalIgnoreCase)
-                        == true;
-
-                    if (isEventStream)
+                    if (isStreaming)
                     {
-                        var streamLatencyMs = stopwatch.Elapsed.TotalMilliseconds;
-                        _nodeManager.ReportSuccess(node.Name);
-                        _nodeManager.UpdateLatency(node.Name, streamLatencyMs);
-                        _circuitBreaker.RecordSuccess(node);
-                        _metrics.RecordSuccess(streamLatencyMs, node.Name);
-                        _gatewayMetrics.RequestSucceeded(
-                            stopwatch.Elapsed.TotalSeconds,
-                            model ?? string.Empty,
-                            node.Name);
-
-                        context.Items[GatewayStreamForwardState.ItemKey] =
-                            new GatewayStreamForwardState
-                            {
-                                Model = model ?? string.Empty,
-                                Node = node.Name,
-                                Endpoint = context.Request.Path.Value ?? string.Empty,
-                                RequestId = context.TraceIdentifier,
-                                ClientName =
-                                    context.Request.Headers["User-Agent"].FirstOrDefault()
-                                    ?? string.Empty,
-                                StatusCode = (int)response.StatusCode,
-                                Stopwatch = stopwatch
-                            };
-
-                        _logger.LogInformation(
-                            "Streaming from Node={Node} without buffering the upstream body",
-                            node.Name);
-
-                        return response;
+                        // Do not buffer the full body — pass through for SSE.
+                        usage = new UsageTokenInfo();
+                        responseToReturn = response;
+                        statusCode = (int)response.StatusCode;
                     }
+                    else
+                    {
+                        var captured =
+                            await _responseCapture.CaptureAsync(
+                                response,
+                                cancellationToken);
 
-                    var captured =
-                        await _responseCapture.CaptureAsync(
-                            response,
-                            cancellationToken);
+                        usage =
+                            _usageParser.Parse(
+                                captured.Body);
 
-
-
-
-
-                    var usage =
-                        _usageParser.Parse(
-                            captured.Body);
-
-
-
-
+                        responseToReturn = captured.Response;
+                        statusCode = (int)captured.Response.StatusCode;
+                    }
 
                     var latencyMs =
                         stopwatch.Elapsed.TotalMilliseconds;
 
-
-
-
-
                     _nodeManager.ReportSuccess(
                         node.Name);
-
-
-
 
                     _nodeManager.UpdateLatency(
                         node.Name,
                         latencyMs);
 
-
-
-
                     _circuitBreaker.RecordSuccess(
                         node);
-
-
-
 
                     _metrics.RecordSuccess(
                         latencyMs,
                         node.Name);
 
-
-
-
                     _gatewayMetrics.RequestSucceeded(
                         stopwatch.Elapsed.TotalSeconds,
                         model ?? string.Empty,
                         node.Name);
-
-
-
-
 
                     try
                     {
@@ -443,54 +294,38 @@ public class GatewayService : IGatewayService
                                 Model =
                                     model ?? string.Empty,
 
-
                                 Endpoint =
                                     context.Request.Path.Value
                                     ?? string.Empty,
 
-
                                 PromptTokens =
                                     usage.PromptTokens,
-
 
                                 CompletionTokens =
                                     usage.CompletionTokens,
 
-
                                 TotalTokens =
                                     usage.TotalTokens,
-
 
                                 LatencyMs =
                                     latencyMs,
 
-
                                 StatusCode =
-                                    (int)captured.Response.StatusCode,
-
+                                    statusCode,
 
                                 Node =
                                     node.Name,
-
 
                                 ClientName =
                                     context.Request.Headers["User-Agent"]
                                         .FirstOrDefault()
                                     ?? string.Empty,
 
-
                                 IsStreaming =
-                                    context.Request.Query["stream"]
-                                        .FirstOrDefault()
-                                        ?.Equals(
-                                            "true",
-                                            StringComparison.OrdinalIgnoreCase)
-                                    ?? false,
-
+                                    isStreaming,
 
                                 RequestId =
                                     context.TraceIdentifier,
-
 
                                 ErrorMessage =
                                     string.Empty
@@ -503,94 +338,53 @@ public class GatewayService : IGatewayService
                             "Usage enqueue failed");
                     }
 
-
-
-
-
                     _logger.LogInformation(
-                        "Completed Node={Node} Tokens={Tokens}",
+                        "Completed Node={Node} Tokens={Tokens} Streaming={Streaming} RequestId={RequestId}",
                         node.Name,
-                        usage.TotalTokens);
+                        usage.TotalTokens,
+                        isStreaming,
+                        context.TraceIdentifier);
 
-
-
-
-                    return captured.Response;
-
+                    return responseToReturn;
                 }
-
-
-
                 catch (Exception ex)
                 {
-
                     stopwatch.Stop();
-
 
                     _logger.LogError(
                         ex,
                         "Node {Node} failed",
                         node.Name);
 
-
-
-
                     _nodeManager.ReportFailure(
                         node.Name);
-
-
 
                     _circuitBreaker.RecordFailure(
                         node);
 
-
-
                     _metrics.RecordFailure(
                         node.Name);
 
-
-
                     _gatewayMetrics.RequestFailed();
-
-
-
 
                     if (!_retryPolicy.ShouldRetry(ex))
                     {
                         throw;
                     }
-
                 }
-
-
-
-
                 finally
                 {
-
                     request?.Dispose();
-
-
 
                     if (activeRequest)
                     {
-
                         _nodeManager.DecrementActiveRequests(
                             node.Name);
 
-
-
                         _metrics.DecrementActiveRequests();
-
                     }
-
                 }
-
             }
-
-
-
-
 
             if (!executedNode)
             {
@@ -598,27 +392,61 @@ public class GatewayService : IGatewayService
                     "All nodes blocked by circuit breaker.");
             }
 
-
-
-
-
             throw new NoHealthyNodeException();
-
         }
-
-
-
-
-
         finally
         {
-
             _gatewayMetrics.RequestFinished();
 
-
             _requestQueue.Exit();
+        }
+    }
 
+    private static bool DetectStreaming(HttpContext context)
+    {
+        if (context.Items.TryGetValue("IsStreaming", out var flag) &&
+            flag is bool isStreamingFromItems)
+        {
+            return isStreamingFromItems;
         }
 
+        var queryStream =
+            context.Request.Query["stream"]
+                .FirstOrDefault();
+
+        if (!string.IsNullOrWhiteSpace(queryStream) &&
+            queryStream.Equals("true", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        try
+        {
+            if (!context.Request.Body.CanSeek)
+            {
+                return false;
+            }
+
+            var position = context.Request.Body.Position;
+
+            using var doc = JsonDocument.Parse(context.Request.Body);
+
+            context.Request.Body.Position = position;
+
+            if (doc.RootElement.TryGetProperty("stream", out var streamProp) &&
+                streamProp.ValueKind == JsonValueKind.True)
+            {
+                return true;
+            }
+        }
+        catch
+        {
+            if (context.Request.Body.CanSeek)
+            {
+                context.Request.Body.Position = 0;
+            }
+        }
+
+        return false;
     }
 }

@@ -17,19 +17,13 @@ public sealed class ApiKeyEntity
 
     public DateTime? LastUsedAt { get; set; }
 
-    public DateTime? ExpiresAt { get; set; }
-
     public bool IsActive { get; set; }
         = true;
 
-    /// <summary>
-    /// JSON array of allowed model ids, e.g. ["Qwen/Qwen2.5-3B-Instruct-AWQ"].
-    /// </summary>
-    public string AllowedModelsJson { get; set; }
-        = "[]";
 
     public UserEntity User { get; set; }
         = null!;
+
 
     public ICollection<UsageRecordEntity> UsageRecords { get; set; }
         = new List<UsageRecordEntity>();

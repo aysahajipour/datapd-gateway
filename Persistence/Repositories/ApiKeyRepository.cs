@@ -41,7 +41,6 @@ public sealed class ApiKeyRepository : IApiKeyRepository
         CancellationToken cancellationToken = default)
     {
         return await _dbContext.ApiKeys
-            .Include(x => x.User)
             .Where(x => x.UserId == userId)
             .OrderByDescending(x => x.CreatedAt)
             .ToListAsync(cancellationToken);

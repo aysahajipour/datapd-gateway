@@ -1,38 +1,69 @@
-﻿using DataPdAI.Gateway.Interfaces;
+﻿using DataPdAI.Gateway.Configuration;
+using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Models;
+using Microsoft.Extensions.Options;
 
 namespace DataPdAI.Gateway.Services;
 
 public sealed class DatabaseApiKeyStore : IApiKeyStore
 {
-    private readonly IApiKeyService _apiKeys;
+    private readonly IApiKeyRepository _repository;
+    private readonly ApiKeyOptions _options;
 
-    public DatabaseApiKeyStore(IApiKeyService apiKeys)
+    public DatabaseApiKeyStore(
+        IApiKeyRepository repository,
+        IOptions<ApiKeyOptions> options)
     {
-        _apiKeys = apiKeys;
+        _repository = repository;
+        _options = options.Value;
     }
 
     public async Task<ApiKey?> GetAsync(
         string key,
         CancellationToken cancellationToken = default)
     {
-        var entity = await _apiKeys.ValidateAsync(key, cancellationToken);
-        if (entity is null)
+        var hash = ApiKeyHasher.ComputeHash(key);
+
+        var entity =
+            await _repository.GetByHashAsync(
+                hash,
+                cancellationToken);
+
+        if (entity == null)
+        {
             return null;
+        }
+
+        var allowedModels =
+            _options.DefaultAllowedModels?.Count > 0
+                ? _options.DefaultAllowedModels.ToList()
+                : new List<string>();
 
         return new ApiKey
         {
             Id = entity.Id,
+
             Name = entity.Name,
-            // Never keep plaintext secret on the runtime client object.
+
             Key = string.Empty,
-            Owner = entity.User?.Email ?? string.Empty,
-            Enabled = entity.IsActive,
-            CreatedAt = entity.CreatedAt,
-            ExpiresAt = entity.ExpiresAt,
-            AllowedModels = ApiKeyService.ParseModels(entity.AllowedModelsJson).ToList(),
+
+            Owner =
+                entity.User != null
+                    ? entity.User.Name
+                    : string.Empty,
+
+            Enabled =
+                entity.IsActive,
+
+            CreatedAt =
+                entity.CreatedAt,
+
+            AllowedModels = allowedModels,
+
             RequestsPerMinute = 60,
+
             TokensPerMinute = 60000,
+
             Role = "Standard"
         };
     }
@@ -40,25 +71,34 @@ public sealed class DatabaseApiKeyStore : IApiKeyStore
     public Task<IReadOnlyList<ApiKey>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
-        IReadOnlyList<ApiKey> result = Array.Empty<ApiKey>();
+        IReadOnlyList<ApiKey> result =
+            Array.Empty<ApiKey>();
+
         return Task.FromResult(result);
     }
 
     public Task AddAsync(
         ApiKey apiKey,
-        CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException(
-            "Use IApiKeyService.CreateAsync for API key creation.");
+        CancellationToken cancellationToken = default)
+    {
+        throw new NotImplementedException(
+            "API Key creation will be implemented with Admin Panel.");
+    }
 
     public Task UpdateAsync(
         ApiKey apiKey,
-        CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException(
-            "Use IApiKeyService.UpdateAsync for API key updates.");
+        CancellationToken cancellationToken = default)
+    {
+        throw new NotImplementedException(
+            "API Key update will be implemented with Admin Panel.");
+    }
 
     public Task DeleteAsync(
         Guid id,
-        CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException(
-            "Use IApiKeyService.RevokeAsync for API key revocation.");
+        CancellationToken cancellationToken = default)
+    {
+        throw new NotImplementedException(
+            "API Key deletion will be implemented with Admin Panel.");
+    }
+
 }

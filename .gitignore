@@ -14,10 +14,16 @@ obj/
 logs/
 *.log
 
-# Environment
+# Environment / secrets
 .env
 .env.*
-!.env.example
+*.pfx
+*.p12
+*.key
+*.pem
+secrets/
+**/secrets.json
+appsettings.Secrets.json
 
 # Publish
 publish/
@@ -28,9 +34,9 @@ TestResults/
 # NuGet
 packages/
 
-# Local configuration
+# Local configuration (may contain secrets)
 appsettings.Development.json
 appsettings.Local.json
 appsettings.*.local.json
-
+*.bak
 *.tmp

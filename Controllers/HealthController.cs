@@ -9,116 +9,106 @@ namespace DataPdAI.Gateway.Controllers;
 [Route("health")]
 public class HealthController : ControllerBase
 {
-    private readonly INodeManager _nodeManager;
-    private readonly IHealthService _healthService;
     private readonly GatewayDbContext _db;
+    private readonly INodeManager _nodeManager;
 
     public HealthController(
-        INodeManager nodeManager,
-        IHealthService healthService,
-        GatewayDbContext db)
+        GatewayDbContext db,
+        INodeManager nodeManager)
     {
-        _nodeManager = nodeManager;
-        _healthService = healthService;
         _db = db;
+        _nodeManager = nodeManager;
     }
 
     /// <summary>
-    /// Aggregate service health: probes known GPU nodes.
-    /// Returns 503 when no healthy inference node is available.
+    /// Legacy health endpoint (always OK).
     /// </summary>
     [HttpGet]
-    public async Task<IActionResult> Get(CancellationToken cancellationToken)
+    public IActionResult Get()
     {
-        var nodes = _nodeManager.GetAllNodes();
-
-        foreach (var node in nodes)
+        return new JsonResult(new
         {
-            await _healthService.CheckNodeAsync(node, cancellationToken);
-        }
-
-        var healthy = _nodeManager.GetHealthyNodes();
-        var isHealthy = healthy.Count > 0;
-
-        var payload = new
-        {
-            status = isHealthy ? "healthy" : "unhealthy",
-            service = "DataPdAI.Gateway",
-            timestamp = DateTime.UtcNow,
-            nodes = nodes.Select(n => new
-            {
-                n.Name,
-                n.IsHealthy,
-                n.CurrentModel
-            })
-        };
-
-        if (isHealthy)
-            return Ok(payload);
-
-        return StatusCode(StatusCodes.Status503ServiceUnavailable, payload);
-    }
-
-    /// <summary>
-    /// Liveness: process is running. Does not depend on vLLM or SQL.
-    /// </summary>
-    [HttpGet("live")]
-    public IActionResult Live()
-    {
-        return Ok(new
-        {
-            status = "live",
+            status = "healthy",
             service = "DataPdAI.Gateway",
             timestamp = DateTime.UtcNow
         });
     }
 
     /// <summary>
-    /// Readiness: SQL reachable and at least one healthy GPU node is known.
-    /// Suitable for orchestration / load balancer backends.
+    /// Liveness probe — process is up.
+    /// </summary>
+    [HttpGet("live")]
+    public IActionResult Live()
+    {
+        return Ok(new
+        {
+            status = "ok",
+            timestamp = DateTime.UtcNow
+        });
+    }
+
+    /// <summary>
+    /// Readiness probe — database reachable; optionally at least one healthy node.
     /// </summary>
     [HttpGet("ready")]
-    public async Task<IActionResult> Ready(CancellationToken cancellationToken)
+    public async Task<IActionResult> Ready(
+        CancellationToken cancellationToken)
     {
-        var databaseOk = false;
-        string? databaseError = null;
-
         try
         {
-            databaseOk = await _db.Database.CanConnectAsync(cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            databaseError = ex.GetType().Name;
-        }
+            var canConnect =
+                await _db.Database.CanConnectAsync(
+                    cancellationToken);
 
-        var healthyNodes = _nodeManager.GetHealthyNodes();
-        var nodesReady = healthyNodes.Count > 0;
-        var ready = databaseOk && nodesReady;
-
-        var payload = new
-        {
-            status = ready ? "ready" : "not_ready",
-            service = "DataPdAI.Gateway",
-            timestamp = DateTime.UtcNow,
-            checks = new
+            if (!canConnect)
             {
-                database = new
-                {
-                    ok = databaseOk,
-                    error = databaseError
-                },
-                inference = new
-                {
-                    ok = nodesReady,
-                    healthyNodeCount = healthyNodes.Count
-                }
+                return StatusCode(
+                    StatusCodes.Status503ServiceUnavailable,
+                    new
+                    {
+                        status = "not_ready",
+                        database = "unreachable",
+                        timestamp = DateTime.UtcNow
+                    });
             }
-        };
 
-        if (ready)
-            return Ok(payload);
+            var healthyNodes =
+                _nodeManager.GetHealthyNodes();
 
-        return StatusCode(StatusCodes.Status503ServiceUnavailable, payload);
+            var hasHealthyNode =
+                healthyNodes.Count > 0;
+
+            if (!hasHealthyNode)
+            {
+                return StatusCode(
+                    StatusCodes.Status503ServiceUnavailable,
+                    new
+                    {
+                        status = "not_ready",
+                        database = "ok",
+                        nodes = "none_healthy",
+                        timestamp = DateTime.UtcNow
+                    });
+            }
+
+            return Ok(new
+            {
+                status = "ready",
+                database = "ok",
+                healthyNodes = healthyNodes.Count,
+                timestamp = DateTime.UtcNow
+            });
+        }
+        catch (Exception)
+        {
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new
+                {
+                    status = "not_ready",
+                    database = "error",
+                    timestamp = DateTime.UtcNow
+                });
+        }
     }
 }

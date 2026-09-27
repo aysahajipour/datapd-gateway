@@ -31,6 +31,15 @@ public sealed class GatewayDbContext : DbContext
     public DbSet<GpuNodeEntity> GpuNodes
     => Set<GpuNodeEntity>();
 
+    public DbSet<OtpChallengeEntity> OtpChallenges
+        => Set<OtpChallengeEntity>();
+
+    public DbSet<PhoneLinkTicketEntity> PhoneLinkTickets
+        => Set<PhoneLinkTicketEntity>();
+
+    public DbSet<RevokedTokenEntity> RevokedTokens
+        => Set<RevokedTokenEntity>();
+
     protected override void OnModelCreating(
         ModelBuilder modelBuilder)
     {
@@ -39,6 +48,7 @@ public sealed class GatewayDbContext : DbContext
 
         modelBuilder.ApplyConfigurationsFromAssembly(
             typeof(GatewayDbContext).Assembly);
+
         modelBuilder.ApplyConfiguration(new UserConfiguration());
 
         modelBuilder.ApplyConfiguration(new ApiKeyConfiguration());
@@ -50,5 +60,11 @@ public sealed class GatewayDbContext : DbContext
         modelBuilder.ApplyConfiguration(new ModelConfiguration());
 
         modelBuilder.ApplyConfiguration(new ProviderConfiguration());
+
+        modelBuilder.ApplyConfiguration(new OtpChallengeConfiguration());
+
+        modelBuilder.ApplyConfiguration(new PhoneLinkTicketConfiguration());
+
+        modelBuilder.ApplyConfiguration(new RevokedTokenConfiguration());
     }
 }

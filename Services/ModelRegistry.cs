@@ -135,6 +135,31 @@ public sealed class ModelRegistry : IModelRegistry
             }
         }
 
+        if (result.Count == 0)
+        {
+            foreach (var node in nodes)
+            {
+                if (string.IsNullOrWhiteSpace(node.CurrentModel))
+                    continue;
+
+                if (!discoveredModels.Add(node.CurrentModel))
+                    continue;
+
+                result.Add(new
+                {
+                    id = node.CurrentModel,
+                    @object = "model",
+                    created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    owned_by = "DataPdAI",
+                    backend = "configured",
+                    node = node.Name,
+                    status = node.IsHealthy ? "configured" : "unavailable",
+                    capabilities = new[] { "chat", "streaming" },
+                    permission = Array.Empty<object>()
+                });
+            }
+        }
+
         _logger.LogInformation(
             "Loaded {Count} models.",
             result.Count);

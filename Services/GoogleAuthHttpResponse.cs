@@ -10,10 +10,38 @@ public static class GoogleAuthHttpResponse
         GoogleSignInResult result,
         GoogleAuthenticationOptions options)
     {
-        if (!result.Success || string.IsNullOrWhiteSpace(result.Token))
+        if (!result.Success)
         {
             http.Response.StatusCode = result.StatusCode;
             await http.Response.WriteAsJsonAsync(new { error = result.Error ?? GoogleAuthService.GenericFailure });
+            return;
+        }
+
+        if (result.NeedsPhoneLink)
+        {
+            if (TryCreateSafeFrontendRedirect(
+                    options.FrontendRedirectUrl,
+                    result.LinkToken!,
+                    out var linkLocation,
+                    fragmentKey: "linkToken"))
+            {
+                http.Response.Redirect(linkLocation);
+                return;
+            }
+
+            http.Response.StatusCode = StatusCodes.Status200OK;
+            await http.Response.WriteAsJsonAsync(new
+            {
+                needsPhoneLink = true,
+                linkToken = result.LinkToken
+            });
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(result.Token))
+        {
+            http.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await http.Response.WriteAsJsonAsync(new { error = GoogleAuthService.GenericFailure });
             return;
         }
 
@@ -30,7 +58,8 @@ public static class GoogleAuthHttpResponse
     public static bool TryCreateSafeFrontendRedirect(
         string? configured,
         string token,
-        out string location)
+        out string location,
+        string fragmentKey = "token")
     {
         location = string.Empty;
         if (string.IsNullOrWhiteSpace(configured) || string.IsNullOrWhiteSpace(token))
@@ -45,7 +74,7 @@ public static class GoogleAuthHttpResponse
         if (!string.IsNullOrEmpty(uri.Fragment) || !string.IsNullOrEmpty(uri.UserInfo))
             return false;
 
-        location = configured.Trim() + "#token=" + Uri.EscapeDataString(token);
+        location = configured.Trim() + "#" + fragmentKey + "=" + Uri.EscapeDataString(token);
         return true;
     }
 }

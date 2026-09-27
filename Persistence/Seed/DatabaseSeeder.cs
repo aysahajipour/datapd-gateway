@@ -1,38 +1,34 @@
+using BCryptLib = BCrypt.Net.BCrypt;
 using DataPdAI.Gateway.Persistence.Entities;
+using DataPdAI.Gateway.Services;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 
 namespace DataPdAI.Gateway.Persistence.Seed;
 
 public static class DatabaseSeeder
 {
+    public static Task MigrateAsync(GatewayDbContext context) =>
+        context.Database.MigrateAsync();
+
     public static async Task SeedAsync(
         GatewayDbContext context,
-        ILogger logger)
+        IConfiguration configuration)
     {
-        logger.LogInformation("Applying gateway database migrations and seed data");
+        var defaultModel = configuration["Gateway:DefaultModel"]?.Trim();
+        var nodeUrl = configuration["Gateway:InferenceNodeUrl"]?.Trim();
+        if (string.IsNullOrWhiteSpace(nodeUrl))
+            nodeUrl = "http://localhost:8000";
 
-        await context.Database.MigrateAsync();
-
-        logger.LogInformation(
-            "Seed baseline: {ModelCount} models, {NodeCount} GPU nodes",
-            await context.Models.CountAsync(),
-            await context.GpuNodes.CountAsync());
-
-        var gpuNode =
-            await context.GpuNodes
-                .FirstOrDefaultAsync(x => x.Name == "Local-GPU");
+        var gpuNode = await context.GpuNodes
+            .FirstOrDefaultAsync(x => x.Name == "Local-GPU");
 
         if (gpuNode == null)
         {
-            logger.LogInformation("Seeding GPU node Local-GPU");
-
             gpuNode = new GpuNodeEntity
             {
                 Id = Guid.NewGuid(),
                 Name = "Local-GPU",
-                // Docker Compose default on datapdai-network. Override in DB for host-process deploys.
-                BaseUrl = "http://datapdai-vllm:8000",
+                BaseUrl = nodeUrl,
                 Priority = 1,
                 Weight = 100,
                 CurrentLoad = 0,
@@ -45,91 +41,90 @@ public static class DatabaseSeeder
             context.GpuNodes.Add(gpuNode);
             await context.SaveChangesAsync();
         }
-
-        var model =
-            await context.Models
-                .FirstOrDefaultAsync(
-                    x => x.Name == "Qwen/Qwen3-4B-AWQ");
-
-        var servedModel =
-            await context.Models
-                .FirstOrDefaultAsync(
-                    x => x.Name == "Qwen/Qwen2.5-3B-Instruct-AWQ");
-
-        if (servedModel == null)
+        else if (!string.Equals(gpuNode.BaseUrl, nodeUrl, StringComparison.OrdinalIgnoreCase))
         {
-            logger.LogInformation("Seeding served vLLM model Qwen/Qwen2.5-3B-Instruct-AWQ");
-
-            servedModel = new ModelEntity
-            {
-                Id = Guid.NewGuid(),
-                Name = "Qwen/Qwen2.5-3B-Instruct-AWQ",
-                Provider = "vLLM",
-                ContextWindow = 8192,
-                MaxTokens = 4096,
-                SupportsStreaming = true,
-                IsActive = true,
-                GpuNodeId = gpuNode.Id
-            };
-
-            context.Models.Add(servedModel);
-        }
-        else
-        {
-            servedModel.GpuNodeId = gpuNode.Id;
-            servedModel.Provider = "vLLM";
-            servedModel.ContextWindow = 8192;
-            servedModel.MaxTokens = 4096;
-            servedModel.SupportsStreaming = true;
-            servedModel.IsActive = true;
+            gpuNode.BaseUrl = nodeUrl;
+            await context.SaveChangesAsync();
         }
 
-        if (model == null)
+        if (!string.IsNullOrWhiteSpace(defaultModel))
         {
-            logger.LogInformation("Seeding model Qwen/Qwen3-4B-AWQ");
+            var model = await context.Models
+                .FirstOrDefaultAsync(x => x.Name == defaultModel);
 
-            model = new ModelEntity
+            if (model == null)
             {
-                Id = Guid.NewGuid(),
-                Name = "Qwen/Qwen3-4B-AWQ",
-                Provider = "vLLM",
-                ContextWindow = 8192,
-                MaxTokens = 4096,
-                SupportsStreaming = true,
-                IsActive = true,
-                GpuNodeId = gpuNode.Id
-            };
+                model = new ModelEntity
+                {
+                    Id = Guid.NewGuid(),
+                    Name = defaultModel,
+                    Provider = "vLLM",
+                    ContextWindow = 8192,
+                    MaxTokens = 4096,
+                    SupportsStreaming = true,
+                    IsActive = true,
+                    GpuNodeId = gpuNode.Id
+                };
 
-            context.Models.Add(model);
-        }
-        else
-        {
-            if (model.GpuNodeId != gpuNode.Id)
+                context.Models.Add(model);
+            }
+            else
             {
-                logger.LogInformation("Updating Qwen/Qwen3-4B-AWQ to Local-GPU");
                 model.GpuNodeId = gpuNode.Id;
+                model.Provider = "vLLM";
+                model.SupportsStreaming = true;
+                model.IsActive = true;
             }
 
-            model.Provider = "vLLM";
-            model.ContextWindow = 8192;
-            model.MaxTokens = 4096;
-            model.SupportsStreaming = true;
-            model.IsActive = true;
+            await context.SaveChangesAsync();
         }
 
+        await SeedBootstrapApiKeyAsync(context, configuration);
+    }
+
+    private static async Task SeedBootstrapApiKeyAsync(
+        GatewayDbContext context,
+        IConfiguration configuration)
+    {
+        var bootstrapKey = configuration["ApiKey:BootstrapKey"];
+        if (string.IsNullOrWhiteSpace(bootstrapKey))
+            return;
+
+        var hash = ApiKeyHasher.ComputeHash(bootstrapKey.Trim());
+        var exists = await context.ApiKeys.AnyAsync(x => x.KeyHash == hash);
+        if (exists)
+            return;
+
+        const string systemEmail = "system@gateway.local";
+        var systemUser = await context.Users
+            .FirstOrDefaultAsync(x => x.Email == systemEmail);
+
+        if (systemUser == null)
+        {
+            systemUser = new UserEntity
+            {
+                Id = Guid.NewGuid(),
+                Email = systemEmail,
+                Name = "Gateway System",
+                PasswordHash = BCryptLib.HashPassword(Guid.NewGuid().ToString("N")),
+                CreatedAt = DateTime.UtcNow,
+                    IsActive = true
+            };
+
+            context.Users.Add(systemUser);
+            await context.SaveChangesAsync();
+        }
+
+        context.ApiKeys.Add(new ApiKeyEntity
+        {
+            Id = Guid.NewGuid(),
+            UserId = systemUser.Id,
+            Name = "chatbot-bootstrap",
+            KeyHash = hash,
+            CreatedAt = DateTime.UtcNow,
+            IsActive = true
+        });
+
         await context.SaveChangesAsync();
-
-        var finalModel =
-            await context.Models
-                .Include(x => x.GpuNode)
-                .FirstOrDefaultAsync(
-                    x => x.Name == "Qwen/Qwen3-4B-AWQ");
-
-        logger.LogInformation(
-            "Seed complete: model {Model} on node {Node} ({BaseUrl}), healthy={Healthy}",
-            finalModel?.Name,
-            finalModel?.GpuNode?.Name,
-            finalModel?.GpuNode?.BaseUrl,
-            finalModel?.GpuNode?.IsHealthy);
     }
 }

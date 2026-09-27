@@ -1,7 +1,6 @@
-using DataPdAI.Gateway.Configuration;
+﻿using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Security;
-using DataPdAI.Gateway.Services;
 using Microsoft.Extensions.Options;
 
 namespace DataPdAI.Gateway.Middleware;
@@ -42,12 +41,9 @@ public sealed class ApiKeyAuthenticationMiddleware
 
         string? apiKey = null;
 
-        if (context.Request.Headers.TryGetValue(
-                "Authorization",
-                out var authorization))
+        if (context.Request.Headers.TryGetValue("Authorization", out var authorization))
         {
             var value = authorization.FirstOrDefault();
-
             if (!string.IsNullOrWhiteSpace(value) &&
                 value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
             {
@@ -67,17 +63,12 @@ public sealed class ApiKeyAuthenticationMiddleware
             return;
         }
 
-        var apiKeyStore =
-            context.RequestServices.GetRequiredService<IApiKeyStore>();
-
+        var apiKeyStore = context.RequestServices.GetRequiredService<IApiKeyStore>();
         var client = await apiKeyStore.GetAsync(apiKey, context.RequestAborted);
 
         if (client == null)
         {
-            _logger.LogWarning(
-                "Invalid API Key attempt {Key}",
-                ApiKeyHasher.Mask(apiKey));
-
+            _logger.LogWarning("Invalid API Key attempt {Key}", MaskKey(apiKey));
             await Unauthorized(context, "Invalid API Key");
             return;
         }
@@ -89,11 +80,6 @@ public sealed class ApiKeyAuthenticationMiddleware
         }
 
         context.Items["ApiClient"] = client;
-
-        _logger.LogInformation(
-            "Client authenticated {Client}",
-            client.Name);
-
         await _next(context);
     }
 
@@ -101,16 +87,22 @@ public sealed class ApiKeyAuthenticationMiddleware
     {
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
         context.Response.ContentType = "application/json";
-
-        await context.Response.WriteAsJsonAsync(
-            new
+        await context.Response.WriteAsJsonAsync(new
+        {
+            error = new
             {
-                error = new
-                {
-                    message,
-                    type = "authentication_error",
-                    code = "invalid_api_key"
-                }
-            });
+                message,
+                type = "authentication_error",
+                code = "invalid_api_key"
+            }
+        });
+    }
+
+    private static string MaskKey(string key)
+    {
+        if (key.Length < 10)
+            return "***";
+
+        return $"{key[..5]}****{key[^5..]}";
     }
 }

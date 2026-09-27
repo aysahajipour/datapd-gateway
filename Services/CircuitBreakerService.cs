@@ -73,12 +73,8 @@ public class CircuitBreakerService : ICircuitBreaker
 
 
 
-            // Half-open: allow successive probe requests until enough successes
-            // close the circuit (or a failure re-opens it). Using "== 0" would
-            // permanently stick after the first successful probe when
-            // HalfOpenSuccessThreshold > 1.
-            var threshold = Math.Max(1, _options.HalfOpenSuccessThreshold);
-            return node.ConsecutiveSuccesses < threshold;
+            // Half Open
+            return node.ConsecutiveSuccesses == 0;
         }
     }
 

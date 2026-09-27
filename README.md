@@ -1,92 +1,159 @@
-# DataPdAI.Gateway
+# DataPdAI Gateway
 
-Production ASP.NET Core 8 **inference gateway**: OpenAI-compatible `/v1/chat/completions` in front of vLLM (or other OpenAI-compatible) nodes.
+Production-grade AI inference gateway built with **ASP.NET Core 8**.
 
-This service authenticates callers (API keys / JWT), routes, rate-limits, retries, and records inference usage. Product chat history and user quotas belong in **DataPdAI.Api**, not here.
+DataPdAI Gateway provides an **OpenAI-compatible API layer** between client applications and Large Language Model (LLM) inference servers such as **vLLM**.
 
----
-
-## Features
-
-- OpenAI-compatible chat completions (including streaming)
-- API key store (database), model allow-lists, admin APIs
-- Node load balancing, health, circuit breaker, retries
-- Rate limiting, Serilog, Prometheus metrics
-- Optional Google / JWT admin auth
+The goal of this project is to build a scalable, reliable, and observable infrastructure layer for serving AI models in production environments.
 
 ---
 
-## Architecture
+## 🚀 Features
+
+- OpenAI-compatible API endpoints
+- LLM request routing
+- vLLM inference backend integration
+- API Key authentication
+- Request validation and tracking
+- Rate limiting
+- Structured logging with Serilog
+- Retry policies
+- Circuit Breaker pattern
+- Prometheus metrics
+- Health monitoring
+- Extensible provider architecture
+
+---
+
+## 🏗 Architecture
 
 ```mermaid
 flowchart TD
-  Api[DataPdAI.Api or SDK client] --> Gw[DataPdAI.Gateway]
-  Gw --> Auth[API key / JWT]
-  Gw --> RL[Rate limit]
-  Gw --> LB[Load balancer]
-  LB --> N1[vLLM node]
-  LB --> N2[vLLM node]
-```
 
-1. Caller sends `POST /v1/chat/completions` with an API key or JWT.
-2. Gateway validates the key, model, and rate limits.
-3. Request is routed to a healthy inference node.
-4. Response is returned in OpenAI format; usage is stored in the Gateway database.
+A[Client Application] --> B[DataPdAI Gateway]
 
----
+B --> C[Authentication Middleware]
+B --> D[Rate Limiting Middleware]
+B --> E[Request Pipeline]
 
-## Configuration
+E --> F[vLLM Inference Node 1]
+E --> G[vLLM Inference Node 2]
 
-Copy `appsettings.Local.Example.json` to gitignored `appsettings.Local.json`, or use `.env.example`.
-
-Required:
-
-| Setting | Notes |
-|---|---|
-| `ConnectionStrings:GatewayDatabase` | SQL Server |
-| `Jwt:Key` | ≥ 32 characters (admin / user JWT) |
-| `ApiKey:Enabled` | Enable in production and issue keys via admin APIs |
-| `Cors:AllowedOrigins` | Production frontends; empty disables CORS outside Development |
-| `Swagger:Enabled` | `false` in production |
-
-Do not commit `appsettings.Local.json` (it may contain DB passwords and OAuth secrets).
-
-Optional local vLLM stubs: `Tests/MockNodes/node1.py` and `node2.py`.
-
----
-
-## Database
-
-Startup runs `Database.Migrate()` plus seed of a local GPU node and default Qwen models. For explicit updates:
-
-```
-dotnet ef database update --project DataPdAI.Gateway.csproj
+F --> H[Qwen Models]
+G --> I[LLM Models]
 ```
 
 ---
 
-## Run and test
+## 🔄 Request Flow
 
-```
-dotnet run --project DataPdAI.Gateway.csproj
-dotnet test DataPdAI.Gateway.Tests/DataPdAI.Gateway.Tests.csproj
-```
+1. Client sends an OpenAI-compatible API request.
+2. Gateway validates authentication and request parameters.
+3. Middleware applies security, rate limiting, logging, and monitoring.
+4. Gateway routes requests to available inference backends.
+5. LLM responses are returned in OpenAI-compatible format.
 
-Chat:
+---
+
+## 🛠 Tech Stack
+
+- ASP.NET Core 8
+- C#
+- Clean Architecture
+- Dependency Injection
+- HttpClientFactory
+- Serilog
+- Prometheus
+- OpenAI API Specification
+- vLLM
+- Large Language Models (LLMs)
+
+---
+
+## 📡 API Usage
+
+The gateway exposes OpenAI-compatible endpoints.
+
+### Chat Completion
+
+Endpoint:
 
 ```http
 POST /v1/chat/completions
 ```
 
+Example request:
+
 ```json
 {
-  "model": "Qwen/Qwen2.5-3B-Instruct-AWQ",
-  "messages": [{ "role": "user", "content": "Hello" }]
+  "model": "Qwen",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Hello"
+    }
+  ]
 }
+```
+
+Compatible with OpenAI SDK clients.
+
+---
+
+## 📊 Observability
+
+The gateway provides monitoring capabilities including:
+
+- Request metrics
+- Request latency tracking
+- Error monitoring
+- Inference performance metrics
+
+---
+
+## ⚙️ Configuration
+
+Gateway configuration includes:
+
+- AI provider endpoints
+- Authentication settings
+- Rate limiting configuration
+- Logging configuration
+- Model routing configuration
+
+---
+
+## 📂 Project Structure
+
+```
+DataPdAI.Gateway
+│
+├── Controllers
+├── Middleware
+├── Services
+├── Interfaces
+├── Models
+├── Configuration
+├── Metrics
+└── Extensions
 ```
 
 ---
 
-## Author
+## 🔮 Future Improvements
+
+- Kubernetes deployment
+- Distributed rate limiting
+- Advanced authentication service integration
+- Automatic GPU node discovery
+- Grafana monitoring dashboard
+- Dynamic model management
+- Streaming response optimization
+
+---
+
+## 👤 Author
 
 **Aysa Hajipour**
+
+Backend Developer | AI Infrastructure Engineer

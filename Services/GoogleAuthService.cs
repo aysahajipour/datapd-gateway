@@ -1,29 +1,49 @@
 using System.Security.Cryptography;
 using BCryptLib = BCrypt.Net.BCrypt;
+using DataPdAI.Gateway.Configuration;
+using DataPdAI.Gateway.Exceptions;
 using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Persistence;
 using DataPdAI.Gateway.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace DataPdAI.Gateway.Services;
 
 public sealed class GoogleAuthService : IGoogleAuthService
 {
-    public const string GenericFailure = "Google authentication failed.";
-    public const string LinkingRequired = "Google sign-in is not linked to this account.";
+    public const string GenericFailure = GoogleAuthMessages.GenericFailure;
+    public const string LinkingRequired = GoogleAuthMessages.LinkingRequired;
 
     private readonly GatewayDbContext _db;
     private readonly JwtService _jwt;
+    private readonly IGoogleIdTokenValidator _idTokens;
+    private readonly IPhoneLinkTicketService _linkTickets;
+    private readonly OtpOptions _otpOptions;
     private readonly ILogger<GoogleAuthService> _logger;
 
     public GoogleAuthService(
         GatewayDbContext db,
         JwtService jwt,
+        IGoogleIdTokenValidator idTokens,
+        IPhoneLinkTicketService linkTickets,
+        IOptions<OtpOptions> otpOptions,
         ILogger<GoogleAuthService> logger)
     {
         _db = db;
         _jwt = jwt;
+        _idTokens = idTokens;
+        _linkTickets = linkTickets;
+        _otpOptions = otpOptions.Value;
         _logger = logger;
+    }
+
+    public async Task<GoogleSignInResult> SignInWithIdTokenAsync(
+        string idToken,
+        CancellationToken cancellationToken = default)
+    {
+        var identity = await _idTokens.ValidateAsync(idToken, cancellationToken);
+        return await SignInAsync(identity, cancellationToken);
     }
 
     public async Task<GoogleSignInResult> SignInAsync(
@@ -63,7 +83,8 @@ public sealed class GoogleAuthService : IGoogleAuthService
             _logger.LogInformation(
                 "Google sign-in succeeded userId={UserId}",
                 bySubject.Id);
-            return GoogleSignInResult.Ok(_jwt.GenerateToken(bySubject));
+
+            return await IssueAsync(bySubject, cancellationToken);
         }
 
         var byEmail = await _db.Users
@@ -85,18 +106,49 @@ public sealed class GoogleAuthService : IGoogleAuthService
             PasswordHash = HashUnusablePassword(),
             GoogleSubjectId = subject,
             IsActive = true,
+            PhoneVerified = false,
+            PhoneVerifiedAt = null,
             CreatedAt = DateTime.UtcNow,
             LastLogin = DateTime.UtcNow
         };
 
         _db.Users.Add(user);
-        await _db.SaveChangesAsync(cancellationToken);
+
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex)
+        {
+            _logger.LogWarning(ex, "Google sign-in create conflict");
+            return GoogleSignInResult.Fail(GenericFailure, StatusCodes.Status401Unauthorized);
+        }
 
         _logger.LogInformation(
             "Google sign-in created user userId={UserId}",
             user.Id);
 
-        return GoogleSignInResult.Ok(_jwt.GenerateToken(user));
+        return await IssueAsync(user, cancellationToken);
+    }
+
+    /// <summary>
+    /// Gates the access token behind phone verification. While OTP is disabled there is no way to
+    /// verify a phone, so the gate stays off and Google sign-in keeps working as before.
+    /// </summary>
+    private async Task<GoogleSignInResult> IssueAsync(
+        UserEntity user,
+        CancellationToken cancellationToken)
+    {
+        if (!_otpOptions.Enabled || user.PhoneVerified)
+            return GoogleSignInResult.Ok(_jwt.GenerateToken(user));
+
+        var linkToken = await _linkTickets.IssueAsync(user.Id, cancellationToken);
+
+        _logger.LogInformation(
+            "Google sign-in requires phone link userId={UserId}",
+            user.Id);
+
+        return GoogleSignInResult.PhoneLinkRequired(linkToken);
     }
 
     private static string HashUnusablePassword()

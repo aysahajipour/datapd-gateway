@@ -13,9 +13,9 @@ public sealed class UserConfiguration
 
         builder.HasKey(x => x.Id);
 
+        // Nullable: phone-first registration has no email.
         builder.Property(x => x.Email)
-            .HasMaxLength(200)
-            .IsRequired();
+            .HasMaxLength(200);
 
         builder.Property(x => x.Name)
             .HasMaxLength(100)
@@ -24,6 +24,18 @@ public sealed class UserConfiguration
         builder.Property(x => x.PasswordHash)
             .HasMaxLength(500)
             .IsRequired();
+
+        builder.Property(x => x.Phone)
+            .HasMaxLength(32);
+
+        builder.Property(x => x.NormalizedPhone)
+            .HasMaxLength(32);
+
+        builder.Property(x => x.PhoneVerifiedAt);
+
+        builder.Property(x => x.PhoneVerified)
+            .IsRequired()
+            .HasDefaultValue(false);
 
         builder.Property(x => x.CreatedAt)
             .IsRequired();
@@ -37,11 +49,17 @@ public sealed class UserConfiguration
             .HasMaxLength(255);
 
         builder.HasIndex(x => x.Email)
-            .IsUnique();
+            .IsUnique()
+            .HasDatabaseName("IX_Users_Email_Lower")
+            .HasFilter(GatewayIndexFilters.NotNull("Email"));
 
         builder.HasIndex(x => x.GoogleSubjectId)
             .IsUnique()
-            .HasFilter("[GoogleSubjectId] IS NOT NULL");
+            .HasFilter(GatewayIndexFilters.NotNull("GoogleSubjectId"));
+
+        builder.HasIndex(x => x.NormalizedPhone)
+            .IsUnique()
+            .HasFilter(GatewayIndexFilters.NotNull("NormalizedPhone"));
 
         builder.HasIndex(x => x.IsActive);
     }
