@@ -16,7 +16,7 @@ public sealed class LocalFileSmsSender : ISmsSender
             throw new InvalidOperationException("Local SMS is Development-only.");
 
         _path = Path.GetFullPath(
-            Path.Combine(environment.ContentRootPath, "../../.local/sms-outbox.jsonl"));
+            Path.Combine(environment.ContentRootPath, ".local/sms-outbox.jsonl"));
 
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
     }

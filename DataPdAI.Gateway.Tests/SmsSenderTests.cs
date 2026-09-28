@@ -39,7 +39,7 @@ public sealed class SmsSenderTests
 
             await sender.SendOtpAsync(TestPhoneNormalized, TestOtp);
 
-            var outbox = Path.GetFullPath(Path.Combine(root, "../../.local/sms-outbox.jsonl"));
+            var outbox = Path.GetFullPath(Path.Combine(root, ".local/sms-outbox.jsonl"));
             Assert.True(File.Exists(outbox));
             var line = (await File.ReadAllTextAsync(outbox)).Trim();
             using var doc = JsonDocument.Parse(line);
@@ -49,7 +49,7 @@ public sealed class SmsSenderTests
         finally
         {
             TryDelete(root);
-            TryDelete(Path.GetFullPath(Path.Combine(root, "../../.local")));
+            TryDelete(Path.Combine(root, ".local"));
         }
     }
 
