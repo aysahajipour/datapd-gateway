@@ -32,7 +32,15 @@ public sealed class OtpService : IOtpService
         _logger = logger;
     }
 
-    public async Task SendAsync(
+    public OtpDispatch EstimateDispatch()
+    {
+        var now = DateTime.UtcNow;
+        return new OtpDispatch(
+            now.AddMinutes(_options.ExpirationMinutes),
+            now.AddSeconds(_options.ResendCooldownSeconds));
+    }
+
+    public async Task<OtpDispatch> SendAsync(
         string purpose,
         string destination,
         Guid? userId,
@@ -48,14 +56,21 @@ public sealed class OtpService : IOtpService
             throw new InvalidAuthRequestException("Invalid mobile number format.");
 
         var hourAgo = DateTime.UtcNow.AddHours(-1);
-        var sendsLastHour = await _db.OtpChallenges.CountAsync(
-            x => x.Destination == normalized &&
-                 x.Purpose == normalizedPurpose &&
-                 x.CreatedAt >= hourAgo,
-            cancellationToken);
+        var sendsLastHour = await _db.OtpChallenges
+            .Where(x =>
+                x.Destination == normalized &&
+                x.Purpose == normalizedPurpose &&
+                x.CreatedAt >= hourAgo)
+            .Select(x => x.CreatedAt)
+            .ToListAsync(cancellationToken);
 
-        if (sendsLastHour >= _options.MaxSendsPerHour)
-            throw new OtpRateLimitedException("Too many verification codes requested. Try again later.");
+        if (sendsLastHour.Count >= _options.MaxSendsPerHour)
+        {
+            var windowFreesAt = sendsLastHour.Min().AddHours(1);
+            throw new OtpRateLimitedException(
+                "Too many verification codes requested. Try again later.",
+                SecondsUntil(windowFreesAt));
+        }
 
         var recent = await _db.OtpChallenges
             .Where(x =>
@@ -71,8 +86,10 @@ public sealed class OtpService : IOtpService
             var remaining = lastSent.Add(cooldown) - DateTime.UtcNow;
             if (remaining > TimeSpan.Zero)
             {
+                var retryAfter = (int)Math.Ceiling(remaining.TotalSeconds);
                 throw new OtpRateLimitedException(
-                    $"Please wait {Math.Ceiling(remaining.TotalSeconds)} seconds before requesting another code.");
+                    $"Please wait {retryAfter} seconds before requesting another code.",
+                    retryAfter);
             }
         }
 
@@ -88,6 +105,7 @@ public sealed class OtpService : IOtpService
             prior.ConsumedAt = DateTime.UtcNow;
 
         var code = OtpHashing.CreateNumericOtp(_options.Length);
+        var sentAt = DateTime.UtcNow;
         var challenge = new OtpChallengeEntity
         {
             Id = Guid.NewGuid(),
@@ -96,9 +114,9 @@ public sealed class OtpService : IOtpService
             Destination = normalized,
             CodeHash = OtpHashing.Sha256Hex(code),
             AttemptCount = 0,
-            CreatedAt = DateTime.UtcNow,
-            ExpiresAt = DateTime.UtcNow.AddMinutes(_options.ExpirationMinutes),
-            LastSentAt = DateTime.UtcNow
+            CreatedAt = sentAt,
+            ExpiresAt = sentAt.AddMinutes(_options.ExpirationMinutes),
+            LastSentAt = sentAt
         };
 
         _db.OtpChallenges.Add(challenge);
@@ -126,6 +144,10 @@ public sealed class OtpService : IOtpService
             normalizedPurpose,
             SmsIrMobileNormalizer.Mask(normalized),
             userId);
+
+        return new OtpDispatch(
+            challenge.ExpiresAt,
+            sentAt.AddSeconds(_options.ResendCooldownSeconds));
     }
 
     public async Task VerifyAsync(
@@ -140,10 +162,10 @@ public sealed class OtpService : IOtpService
             ?? throw new InvalidAuthRequestException("Invalid OTP purpose.");
 
         if (!SmsIrMobileNormalizer.TryNormalize(destination, out var normalized))
-            throw new AuthenticationFailedException();
+            throw new OtpInvalidException();
 
         if (string.IsNullOrWhiteSpace(code))
-            throw new AuthenticationFailedException();
+            throw new OtpInvalidException();
 
         var challenge = await _db.OtpChallenges
             .Where(x =>
@@ -154,10 +176,14 @@ public sealed class OtpService : IOtpService
             .FirstOrDefaultAsync(cancellationToken);
 
         if (challenge is null || challenge.ExpiresAt <= DateTime.UtcNow)
-            throw new AuthenticationFailedException();
+            throw new OtpInvalidException();
 
         if (challenge.AttemptCount >= _options.MaxAttempts)
-            throw new OtpRateLimitedException("Too many attempts. Request a new code.");
+        {
+            throw new OtpRateLimitedException(
+                "Too many attempts. Request a new code.",
+                code: AuthErrorCodes.OtpAttemptsExceeded);
+        }
 
         challenge.AttemptCount++;
 
@@ -165,12 +191,15 @@ public sealed class OtpService : IOtpService
         if (!OtpHashing.FixedTimeEqualsHex(hash, challenge.CodeHash))
         {
             await _db.SaveChangesAsync(cancellationToken);
-            throw new AuthenticationFailedException();
+            throw new OtpInvalidException();
         }
 
         challenge.ConsumedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
     }
+
+    private static int SecondsUntil(DateTime utc) =>
+        Math.Max(1, (int)Math.Ceiling((utc - DateTime.UtcNow).TotalSeconds));
 
     private void EnsureEnabled()
     {

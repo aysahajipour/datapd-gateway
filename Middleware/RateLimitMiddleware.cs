@@ -1,5 +1,6 @@
 ﻿using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Models;
+using DataPdAI.Gateway.Security;
 
 namespace DataPdAI.Gateway.Middleware;
 
@@ -20,6 +21,11 @@ public sealed class RateLimitMiddleware
         HttpContext context,
         IRateLimiter rateLimiter)
     {
+        if (GatewayAuthPaths.IsSessionIntrospection(context.Request.Path))
+        {
+            await _next(context);
+            return;
+        }
 
         // ApiKeyAuthenticationMiddleware stores the authenticated client model.
         // If absent, treat as anonymous bucket.

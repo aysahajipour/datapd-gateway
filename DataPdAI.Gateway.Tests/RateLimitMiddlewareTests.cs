@@ -95,6 +95,34 @@ public sealed class RateLimitMiddlewareTests
         Assert.Equal("1", context.Response.Headers["X-RateLimit-Remaining"]);
     }
 
+    [Fact]
+    public async Task SessionIntrospection_IsNotStarvedByTheAnonymousBucket()
+    {
+        var limiter = CreateLimiter(1);
+        var middleware = CreateMiddleware();
+
+        var login = CreateContext();
+        login.Request.Path = "/api/auth/login";
+        await middleware.InvokeAsync(login, limiter);
+
+        var sessions = Enumerable.Range(0, 3).Select(_ =>
+        {
+            var context = CreateContext();
+            context.Request.Path = "/api/auth/session";
+            return context;
+        }).ToList();
+        foreach (var context in sessions)
+            await middleware.InvokeAsync(context, limiter);
+
+        var secondLogin = CreateContext();
+        secondLogin.Request.Path = "/api/auth/login";
+        await middleware.InvokeAsync(secondLogin, limiter);
+
+        Assert.Equal(StatusCodes.Status200OK, login.Response.StatusCode);
+        Assert.All(sessions, c => Assert.Equal(StatusCodes.Status200OK, c.Response.StatusCode));
+        Assert.Equal(StatusCodes.Status429TooManyRequests, secondLogin.Response.StatusCode);
+    }
+
     private static RateLimitMiddleware CreateMiddleware() =>
         new(_ => Task.CompletedTask);
 

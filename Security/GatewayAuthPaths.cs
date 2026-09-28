@@ -37,6 +37,13 @@ public static class GatewayAuthPaths
         || path.StartsWithSegments("/admin/metrics")
         || path.StartsWithSegments("/admin/usage");
 
+    /// <summary>
+    /// Per-request session checks from the Platform. JWT-protected, so it is kept out of the
+    /// shared anonymous rate-limit bucket; otherwise normal chat traffic would starve sign-in.
+    /// </summary>
+    public static bool IsSessionIntrospection(PathString path) =>
+        path.Equals("/api/auth/session", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsAnonymousPublic(PathString path) =>
         path.StartsWithSegments("/health")
         || path.StartsWithSegments("/swagger")

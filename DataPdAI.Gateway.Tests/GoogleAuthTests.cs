@@ -570,12 +570,15 @@ public sealed class GoogleAuthTests
 
     private sealed class UnusedOtpService : IOtpService
     {
-        public Task SendAsync(
+        public Task<OtpDispatch> SendAsync(
             string purpose,
             string destination,
             Guid? userId,
             CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+            Task.FromResult(EstimateDispatch());
+
+        public OtpDispatch EstimateDispatch() =>
+            new(DateTime.UtcNow.AddMinutes(2), DateTime.UtcNow.AddMinutes(1));
 
         public Task VerifyAsync(
             string purpose,

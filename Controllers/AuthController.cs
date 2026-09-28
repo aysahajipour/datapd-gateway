@@ -173,14 +173,14 @@ public sealed class AuthController : ControllerBase
                 return Unauthorized(new { error = "Authentication failed." });
             }
 
-            await _auth.SendOtpForPurposeAsync(
+            var dispatch = await _auth.SendOtpForPurposeAsync(
                 purpose,
                 request.Destination,
                 userId,
                 request.LinkToken,
                 cancellationToken);
 
-            return Ok(new { sent = true });
+            return Sent(dispatch);
         }
         catch (AuthException ex)
         {
@@ -278,33 +278,33 @@ public sealed class AuthController : ControllerBase
     {
         try
         {
-            await _auth.ForgotPasswordAsync(
+            var dispatch = await _auth.ForgotPasswordAsync(
                 request ?? new ForgotPasswordRequest(),
                 cancellationToken);
-            return Ok(new { sent = true });
+            return Sent(dispatch);
         }
         catch (SmsUnavailableException ex)
         {
-            return StatusCode(ex.StatusCode, new { error = ex.ClientMessage });
+            return Error(ex);
         }
         catch (OtpUnavailableException ex)
         {
-            return StatusCode(ex.StatusCode, new { error = ex.ClientMessage });
+            return Error(ex);
         }
         catch (OtpRateLimitedException ex)
         {
-            return StatusCode(ex.StatusCode, new { error = ex.ClientMessage });
+            return Error(ex);
         }
         catch (AuthException ex)
         {
             // Keep enumeration-safe for unexpected auth failures.
             _logger.LogWarning(ex, "Forgot password auth failure");
-            return Ok(new { sent = true });
+            return Sent(_auth.EstimateOtpDispatch());
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Forgot password failed");
-            return Ok(new { sent = true });
+            return Sent(_auth.EstimateOtpDispatch());
         }
     }
 
@@ -460,6 +460,28 @@ public sealed class AuthController : ControllerBase
     }
 
     /// <summary>
+    /// Session introspection for trusted services (the Platform) that accept Gateway JWTs.
+    /// Revocation is enforced by JwtBearer <c>OnTokenValidated</c>, so a signed-out token gets 401 here.
+    /// </summary>
+    [HttpGet("session")]
+    [Authorize]
+    [EndpointSummary("Validate the current session")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public IActionResult Session()
+    {
+        var userId = CurrentUserId();
+        if (userId is null)
+            return Unauthorized(new { error = "Authentication failed.", code = AuthErrorCodes.AuthenticationFailed });
+
+        DateTime? expiresAtUtc = long.TryParse(User.FindFirstValue("exp"), out var expSeconds) && expSeconds > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(expSeconds).UtcDateTime
+            : null;
+
+        return Ok(new { userId, expiresAtUtc });
+    }
+
+    /// <summary>
     /// Sign out: revoke the current JWT <c>jti</c> in PostgreSQL, then client clears storage.
     /// Legacy tokens without jti still return 204 so the browser can clear locally.
     /// </summary>
@@ -499,6 +521,24 @@ public sealed class AuthController : ControllerBase
         return Guid.TryParse(claim, out var userId) ? userId : null;
     }
 
-    private IActionResult Error(AuthException ex) =>
-        StatusCode(ex.StatusCode, new { error = ex.ClientMessage });
+    private IActionResult Error(AuthException ex)
+    {
+        if (ex.RetryAfterSeconds is int retryAfter)
+            Response.Headers.RetryAfter = retryAfter.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        return StatusCode(ex.StatusCode, new
+        {
+            error = ex.ClientMessage,
+            code = ex.Code,
+            retryAfterSeconds = ex.RetryAfterSeconds
+        });
+    }
+
+    private IActionResult Sent(OtpDispatch dispatch) => Ok(new
+    {
+        sent = true,
+        expiresAtUtc = dispatch.ExpiresAtUtc,
+        resendAvailableAtUtc = dispatch.ResendAvailableAtUtc,
+        serverTimeUtc = DateTime.UtcNow
+    });
 }

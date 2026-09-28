@@ -79,7 +79,7 @@ public sealed class AuthService
                 cancellationToken);
 
             if (emailTaken)
-                throw new AuthException(StatusCodes.Status409Conflict, "Email is already in use.");
+                throw new AuthException(StatusCodes.Status409Conflict, "Email is already in use.", AuthErrorCodes.EmailInUse);
         }
 
         var now = DateTime.UtcNow;
@@ -108,7 +108,7 @@ public sealed class AuthService
             _logger.LogWarning(ex, "Register unique constraint conflict");
             var detail = ex.InnerException?.Message ?? ex.Message;
             if (detail.Contains("Email", StringComparison.OrdinalIgnoreCase))
-                throw new AuthException(StatusCodes.Status409Conflict, "Email is already in use.");
+                throw new AuthException(StatusCodes.Status409Conflict, "Email is already in use.", AuthErrorCodes.EmailInUse);
             throw new PhoneInUseException();
         }
 
@@ -164,7 +164,7 @@ public sealed class AuthService
             !user.IsActive ||
             !BCryptLib.Verify(request.Password, user.PasswordHash))
         {
-            throw new AuthenticationFailedException();
+            throw new AuthenticationFailedException(AuthErrorCodes.InvalidCredentials);
         }
 
         user.LastLogin = DateTime.UtcNow;
@@ -177,7 +177,9 @@ public sealed class AuthService
     // OTP dispatch
     // ==================================================
 
-    public async Task SendOtpForPurposeAsync(
+    public OtpDispatch EstimateOtpDispatch() => _otp.EstimateDispatch();
+
+    public async Task<OtpDispatch> SendOtpForPurposeAsync(
         string purpose,
         string destination,
         Guid? authenticatedUserId,
@@ -197,19 +199,18 @@ public sealed class AuthService
                 if (userId is null && !string.IsNullOrWhiteSpace(linkToken))
                 {
                     var ticket = await _linkTickets.ResolveAsync(linkToken, cancellationToken)
-                        ?? throw new AuthenticationFailedException();
+                        ?? throw new AuthenticationFailedException(AuthErrorCodes.LinkTokenInvalid);
                     userId = ticket.UserId;
                 }
 
                 if (userId is null)
                     throw new AuthenticationFailedException();
 
-                await SendPhoneVerificationOtpAsync(
+                return await SendPhoneVerificationOtpAsync(
                     userId.Value,
                     destination,
                     OtpPurposes.LinkPhone,
                     cancellationToken);
-                return;
             }
 
             case OtpPurposes.PhoneVerification:
@@ -217,19 +218,17 @@ public sealed class AuthService
                 if (authenticatedUserId is null)
                     throw new AuthenticationFailedException();
 
-                await SendPhoneVerificationOtpAsync(
+                return await SendPhoneVerificationOtpAsync(
                     authenticatedUserId.Value,
                     destination,
                     OtpPurposes.PhoneVerification,
                     cancellationToken);
-                return;
             }
 
             case OtpPurposes.PasswordReset:
-                await ForgotPasswordAsync(
+                return await ForgotPasswordAsync(
                     new ForgotPasswordRequest { Phone = destination },
                     cancellationToken);
-                return;
 
             case OtpPurposes.Registration:
             {
@@ -243,12 +242,11 @@ public sealed class AuthService
                 if (taken)
                     throw new PhoneInUseException();
 
-                await _otp.SendAsync(
+                return await _otp.SendAsync(
                     OtpPurposes.Registration,
                     normalized,
                     userId: null,
                     cancellationToken);
-                return;
             }
 
             case OtpPurposes.LoginVerification:
@@ -262,14 +260,13 @@ public sealed class AuthService
 
                 // Anti-enumeration: report success without sending for unknown phones.
                 if (user is null)
-                    return;
+                    return _otp.EstimateDispatch();
 
-                await _otp.SendAsync(
+                return await _otp.SendAsync(
                     OtpPurposes.LoginVerification,
                     normalized,
                     user.Id,
                     cancellationToken);
-                return;
             }
 
             default:
@@ -277,7 +274,7 @@ public sealed class AuthService
         }
     }
 
-    public async Task SendPhoneVerificationOtpAsync(
+    public async Task<OtpDispatch> SendPhoneVerificationOtpAsync(
         Guid userId,
         string phone,
         string purpose = OtpPurposes.PhoneVerification,
@@ -308,8 +305,7 @@ public sealed class AuthService
                 string.IsNullOrWhiteSpace(phoneOwner.GoogleSubjectId) &&
                 !string.IsNullOrWhiteSpace(user.GoogleSubjectId))
             {
-                await _otp.SendAsync(otpPurpose, normalized, userId, cancellationToken);
-                return;
+                return await _otp.SendAsync(otpPurpose, normalized, userId, cancellationToken);
             }
 
             throw new PhoneInUseException();
@@ -321,7 +317,7 @@ public sealed class AuthService
         user.PhoneVerifiedAt = null;
         await _context.SaveChangesAsync(cancellationToken);
 
-        await _otp.SendAsync(otpPurpose, normalized, userId, cancellationToken);
+        return await _otp.SendAsync(otpPurpose, normalized, userId, cancellationToken);
     }
 
     // ==================================================
@@ -357,7 +353,7 @@ public sealed class AuthService
         CancellationToken cancellationToken = default)
     {
         var ticket = await _linkTickets.ResolveAsync(linkToken, cancellationToken)
-            ?? throw new AuthenticationFailedException();
+            ?? throw new AuthenticationFailedException(AuthErrorCodes.LinkTokenInvalid);
 
         var googleUser = await _context.Users
             .FirstOrDefaultAsync(x => x.Id == ticket.UserId, cancellationToken);
@@ -512,7 +508,7 @@ public sealed class AuthService
                 code,
                 cancellationToken);
         }
-        catch (AuthenticationFailedException)
+        catch (OtpInvalidException)
         {
             await _otp.VerifyAsync(
                 OtpPurposes.PhoneVerification,
@@ -526,7 +522,7 @@ public sealed class AuthService
     // Password reset
     // ==================================================
 
-    public async Task ForgotPasswordAsync(
+    public async Task<OtpDispatch> ForgotPasswordAsync(
         ForgotPasswordRequest request,
         CancellationToken cancellationToken = default)
     {
@@ -567,11 +563,11 @@ public sealed class AuthService
         }
 
         if (phoneToSend is null)
-            return;
+            return _otp.EstimateDispatch();
 
         // Unknown numbers already returned above. Provider/rate failures must reach the
         // controller so the UI can show a real SMS error instead of a fake "sent" toast.
-        await _otp.SendAsync(
+        return await _otp.SendAsync(
             OtpPurposes.PasswordReset,
             phoneToSend,
             userId,
@@ -590,7 +586,7 @@ public sealed class AuthService
         PasswordPolicy.ValidatePassword(request.NewPassword);
 
         if (string.IsNullOrWhiteSpace(request.Otp))
-            throw new AuthenticationFailedException();
+            throw new OtpInvalidException();
 
         string? destination = null;
         UserEntity? user = null;
@@ -614,8 +610,9 @@ public sealed class AuthService
             }
         }
 
+        // Same response as a wrong code so the reset form cannot enumerate accounts.
         if (user is null || destination is null)
-            throw new AuthenticationFailedException();
+            throw new OtpInvalidException();
 
         await _otp.VerifyAsync(
             OtpPurposes.PasswordReset,

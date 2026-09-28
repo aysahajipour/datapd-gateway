@@ -69,7 +69,7 @@ public sealed class OtpServiceTests
         db.OtpChallenges.Add(CreateChallenge(expiresAt: DateTime.UtcNow.AddMinutes(-1)));
         await db.SaveChangesAsync();
 
-        await Assert.ThrowsAsync<AuthenticationFailedException>(
+        await Assert.ThrowsAsync<OtpInvalidException>(
             () => service.VerifyAsync(Purpose, TestPhoneInput, TestOtp));
     }
 
@@ -80,9 +80,9 @@ public sealed class OtpServiceTests
         db.OtpChallenges.Add(CreateChallenge());
         await db.SaveChangesAsync();
 
-        await Assert.ThrowsAsync<AuthenticationFailedException>(
+        await Assert.ThrowsAsync<OtpInvalidException>(
             () => service.VerifyAsync(Purpose, TestPhoneInput, "000000"));
-        await Assert.ThrowsAsync<AuthenticationFailedException>(
+        await Assert.ThrowsAsync<OtpInvalidException>(
             () => service.VerifyAsync(Purpose, TestPhoneInput, "000000"));
 
         var blocked = await Assert.ThrowsAsync<OtpRateLimitedException>(
@@ -108,7 +108,7 @@ public sealed class OtpServiceTests
         Assert.NotNull(stored.ConsumedAt);
         Assert.Equal(userId, stored.UserId);
 
-        await Assert.ThrowsAsync<AuthenticationFailedException>(
+        await Assert.ThrowsAsync<OtpInvalidException>(
             () => service.VerifyAsync(Purpose, TestPhoneInput, TestOtp));
     }
 
@@ -219,12 +219,104 @@ public sealed class OtpServiceTests
 
         for (var i = 0; i < 5; i++)
         {
-            await Assert.ThrowsAsync<AuthenticationFailedException>(
+            await Assert.ThrowsAsync<OtpInvalidException>(
                 () => service.VerifyAsync(Purpose, TestPhoneInput, "000000"));
         }
 
         await Assert.ThrowsAsync<OtpRateLimitedException>(
             () => service.VerifyAsync(Purpose, TestPhoneInput, TestOtp));
+    }
+
+    [Fact]
+    public async Task Send_ReturnsAbsoluteDeadlines_MatchingStoredChallenge()
+    {
+        var (service, db, _, _) = Create(cooldownSeconds: 60);
+        var before = DateTime.UtcNow;
+
+        var dispatch = await service.SendAsync(Purpose, TestPhoneInput, userId: null);
+
+        var stored = Assert.Single(db.OtpChallenges);
+        Assert.Equal(DateTimeKind.Utc, dispatch.ExpiresAtUtc.Kind);
+        Assert.Equal(stored.ExpiresAt, dispatch.ExpiresAtUtc);
+        Assert.Equal(stored.LastSentAt!.Value.AddSeconds(60), dispatch.ResendAvailableAtUtc);
+        Assert.InRange(dispatch.ExpiresAtUtc, before.AddMinutes(2), DateTime.UtcNow.AddMinutes(2));
+    }
+
+    [Fact]
+    public async Task Send_Cooldown_ReportsRetryAfterSeconds()
+    {
+        var (service, _, _, _) = Create(cooldownSeconds: 60);
+        await service.SendAsync(Purpose, TestPhoneInput, userId: null);
+
+        var ex = await Assert.ThrowsAsync<OtpRateLimitedException>(
+            () => service.SendAsync(Purpose, TestPhoneInput, userId: null));
+
+        Assert.Equal(AuthErrorCodes.OtpRateLimited, ex.Code);
+        Assert.InRange(ex.RetryAfterSeconds!.Value, 1, 60);
+        Assert.Contains($"{ex.RetryAfterSeconds} seconds", ex.ClientMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Send_HourlyLimit_ReportsWhenTheWindowFrees()
+    {
+        var (service, db, _, _) = Create(maxSendsPerHour: 2);
+        db.OtpChallenges.Add(CreateChallenge(createdAt: DateTime.UtcNow.AddMinutes(-10), code: "111111"));
+        db.OtpChallenges.Add(CreateChallenge(createdAt: DateTime.UtcNow.AddMinutes(-5), code: "222222"));
+        await db.SaveChangesAsync();
+
+        var ex = await Assert.ThrowsAsync<OtpRateLimitedException>(
+            () => service.SendAsync(Purpose, TestPhoneInput, userId: null));
+
+        Assert.Equal(AuthErrorCodes.OtpRateLimited, ex.Code);
+        Assert.InRange(ex.RetryAfterSeconds!.Value, 49 * 60, 50 * 60);
+    }
+
+    [Fact]
+    public async Task Verify_WrongExpiredAndUsedCodes_ShareOneOtpInvalidShape()
+    {
+        var (service, db, _, _) = Create();
+        db.OtpChallenges.Add(CreateChallenge());
+        await db.SaveChangesAsync();
+
+        var wrong = await Assert.ThrowsAsync<OtpInvalidException>(
+            () => service.VerifyAsync(Purpose, TestPhoneInput, "000000"));
+        await service.VerifyAsync(Purpose, TestPhoneInput, TestOtp);
+        var used = await Assert.ThrowsAsync<OtpInvalidException>(
+            () => service.VerifyAsync(Purpose, TestPhoneInput, TestOtp));
+
+        foreach (var ex in new[] { wrong, used })
+        {
+            Assert.Equal(401, ex.StatusCode);
+            Assert.Equal(AuthErrorCodes.OtpInvalid, ex.Code);
+            Assert.Equal("Invalid or expired verification code.", ex.ClientMessage);
+        }
+    }
+
+    [Fact]
+    public async Task Verify_TooManyAttempts_UsesAttemptsExceededCode()
+    {
+        var (service, db, _, _) = Create(maxAttempts: 1);
+        db.OtpChallenges.Add(CreateChallenge());
+        await db.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<OtpInvalidException>(
+            () => service.VerifyAsync(Purpose, TestPhoneInput, "000000"));
+        var ex = await Assert.ThrowsAsync<OtpRateLimitedException>(
+            () => service.VerifyAsync(Purpose, TestPhoneInput, TestOtp));
+
+        Assert.Equal(AuthErrorCodes.OtpAttemptsExceeded, ex.Code);
+    }
+
+    [Fact]
+    public void EstimateDispatch_UsesConfiguredWindows()
+    {
+        var (service, _, _, _) = Create(cooldownSeconds: 45);
+        var before = DateTime.UtcNow;
+
+        var estimate = service.EstimateDispatch();
+
+        Assert.InRange(estimate.ExpiresAtUtc, before.AddMinutes(2), DateTime.UtcNow.AddMinutes(2));
+        Assert.InRange(estimate.ResendAvailableAtUtc, before.AddSeconds(45), DateTime.UtcNow.AddSeconds(45));
     }
 
     [Fact]
