@@ -76,6 +76,9 @@ builder.Services.Configure<SecurityOptions>(
 builder.Services.Configure<SwaggerOptions>(
     builder.Configuration.GetSection(SwaggerOptions.SectionName));
 
+builder.Services.Configure<WebSearchOptions>(
+    builder.Configuration.GetSection(WebSearchOptions.SectionName));
+
 var swaggerOptions = builder.Configuration
     .GetSection(SwaggerOptions.SectionName)
     .Get<SwaggerOptions>()
@@ -309,6 +312,34 @@ builder.Services.AddHttpClient(GoogleIdTokenValidator.HttpClientName, client =>
 });
 builder.Services.AddScoped<IGoogleIdTokenValidator, GoogleIdTokenValidator>();
 builder.Services.AddScoped<IGoogleAuthService, GoogleAuthService>();
+
+// ==================================================
+// WebSearch (opt-in per request via web_search: {"enabled": true})
+// ==================================================
+
+var webSearchOptions = builder.Configuration
+    .GetSection(WebSearchOptions.SectionName)
+    .Get<WebSearchOptions>() ?? new WebSearchOptions();
+
+webSearchOptions.Validate();
+
+builder.Services.AddScoped<IWebSearchAugmenter, WebSearchAugmenter>();
+
+if (webSearchOptions.Enabled)
+{
+    builder.Services.AddHttpClient<IWebSearchClient, WebSearchClient>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(webSearchOptions.EffectiveTimeoutSeconds + 5);
+        })
+        // Following redirects would resend the secret header to whatever host the upstream names.
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseProxy = false
+        })
+        // The default HttpClient loggers write the request URI, which contains the user's query.
+        .RemoveAllLoggers();
+}
 
 builder.Services.AddScoped<IUsageStore, UsageRepository>();
 

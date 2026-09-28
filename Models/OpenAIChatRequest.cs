@@ -51,6 +51,12 @@ public class OpenAIChatRequest
     public Dictionary<string, JsonElement>? ChatTemplateKwargs { get; set; }
 
     /// <summary>
+    /// Gateway-only opt-in: <c>{"enabled": true}</c>. Never forwarded to the inference node.
+    /// </summary>
+    [JsonPropertyName("web_search")]
+    public JsonElement? WebSearch { get; set; }
+
+    /// <summary>
     /// Preserves any additional OpenAI fields not explicitly modeled above.
     /// </summary>
     [JsonExtensionData]

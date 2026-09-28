@@ -98,6 +98,23 @@ Example request:
 
 Compatible with OpenAI SDK clients.
 
+### Web Search (opt-in)
+
+Add `"web_search": {"enabled": true}` to a chat completion request to ground the answer in
+live web results. The gateway queries the internal WebSearch service once (using only the
+configured `WebSearch:BaseUrl`), injects a delimited `<web_search_results>` block with source
+titles and URLs into the system prompt, and then proxies the request as usual (streaming included).
+Responses carry `X-Web-Search: used|no_results` and `X-Web-Search-Results: <n>`.
+
+Requests without the field (or with `enabled: false`) never contact WebSearch and are forwarded
+unchanged. If search was requested but cannot run, the gateway returns a structured error and does
+not call the model: `503 web_search_disabled|web_search_timeout|web_search_unavailable` or
+`502 web_search_auth_failed|web_search_upstream_error|web_search_invalid_response`.
+
+Configuration (`WebSearch` section, env `WebSearch__*`): `Enabled` (default `false`), `BaseUrl`,
+`InternalSecret`, `AuthHeaderName` (default `X-Internal-Secret`), `TimeoutSeconds`, `MaxResults`,
+`MaxSnippetChars`, `MaxContextChars`, `MaxQueryChars`. See `deploy/websearch.gateway.env.example`.
+
 ---
 
 ## 📊 Observability

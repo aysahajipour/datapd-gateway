@@ -24,7 +24,8 @@ public sealed class SwaggerSchemaFilter : ISchemaFilter
                 "messages",
                 "max_tokens",
                 "temperature",
-                "stream"
+                "stream",
+                "web_search"
             };
 
             foreach (var property in concreteSchema.Properties.Keys.ToList())

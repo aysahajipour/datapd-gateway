@@ -29,6 +29,7 @@ public class OpenAIController : ControllerBase
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(OpenAIErrorResponse), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(OpenAIErrorResponse), StatusCodes.Status500InternalServerError)]
+    [ProducesResponseType(typeof(OpenAIErrorResponse), StatusCodes.Status502BadGateway)]
     [ProducesResponseType(typeof(OpenAIErrorResponse), StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> ChatCompletions(
         [FromBody] OpenAIChatRequest request,
@@ -39,11 +40,35 @@ public class OpenAIController : ControllerBase
 
         HttpResponseMessage? upstream = null;
 
+        WebSearchAugmentation? webSearch = null;
+
         try
         {
             _logger.LogInformation(
                 "MODEL FROM CONTROLLER => {Model}",
                 request.Model);
+
+            if (request.WebSearch is { } webSearchOption)
+            {
+                request.WebSearch = null;
+
+                if (WebSearchRequestOption.IsEnabled(webSearchOption))
+                {
+                    var augmenter = HttpContext.RequestServices
+                        .GetRequiredService<IWebSearchAugmenter>();
+
+                    webSearch = await augmenter.AugmentAsync(
+                        request,
+                        cancellationToken);
+
+                    _logger.LogInformation(
+                        "WebSearch applied Status={Status} Results={Results} ContextChars={ContextChars} RequestId={RequestId}",
+                        webSearch.Status,
+                        webSearch.ResultCount,
+                        webSearch.ContextChars,
+                        HttpContext.TraceIdentifier);
+                }
+            }
 
             /*
              * IMPORTANT:
@@ -107,6 +132,13 @@ public class OpenAIController : ControllerBase
 
             CopyHeaders(upstream);
 
+            if (webSearch is not null)
+            {
+                Response.Headers["X-Web-Search"] = webSearch.Status;
+                Response.Headers["X-Web-Search-Results"] =
+                    webSearch.ResultCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+
             var contentType =
                 upstream.Content.Headers.ContentType?.ToString();
 
@@ -151,6 +183,26 @@ public class OpenAIController : ControllerBase
                 cancellationToken);
 
             return new EmptyResult();
+        }
+        catch (WebSearchException ex)
+        {
+            _logger.LogWarning(
+                "WebSearch request failed Code={Code} Status={Status} RequestId={RequestId}",
+                ex.Code,
+                ex.StatusCode,
+                HttpContext.TraceIdentifier);
+
+            return StatusCode(
+                ex.StatusCode,
+                new OpenAIErrorResponse
+                {
+                    Error = new OpenAIError
+                    {
+                        Message = ex.Message,
+                        Type = ex.ErrorType,
+                        Code = ex.Code
+                    }
+                });
         }
         catch (NoHealthyNodeException ex)
         {

@@ -1,0 +1,21 @@
+# Example override enabling opt-in WebSearch on the production Gateway.
+# Placeholders only. The secret must come from the server-side env file, never from this file.
+#
+#   docker compose --env-file versions.env \
+#     -f docker-compose.yml -f docker-compose.websearch.example.yml \
+#     up -d --no-deps vitmeet-gateway
+#
+# The gateway must share a network with the WebSearch container (datapdai-network in production).
+
+services:
+  vitmeet-gateway:
+    env_file:
+      # Contains WebSearch__InternalSecret=<REPLACE_WITH_WEBSEARCH_INTERNAL_SECRET>
+      - ${VITMEET_ENV_DIR:?}/gateway.env
+    environment:
+      WebSearch__Enabled: "true"
+      WebSearch__BaseUrl: http://datapdai-websearch:5070
+      WebSearch__TimeoutSeconds: "10"
+      WebSearch__MaxResults: "5"
+      WebSearch__MaxContextChars: "4000"
+    networks: [vitmeet, datapdai]
