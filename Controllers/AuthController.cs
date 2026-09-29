@@ -459,6 +459,64 @@ public sealed class AuthController : ControllerBase
         return Ok(new { token = result.Token });
     }
 
+    // ==================================================
+    // Account profile (caller only; the subject comes from the JWT, never the body)
+    // ==================================================
+
+    [HttpGet("me")]
+    [Authorize]
+    [EndpointSummary("Get the signed-in account profile")]
+    [ProducesResponseType(typeof(AccountProfile), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetProfile(CancellationToken cancellationToken)
+    {
+        var userId = CurrentUserId();
+        if (userId is null)
+            return Unauthorized(new { error = "Authentication failed.", code = AuthErrorCodes.AuthenticationFailed });
+
+        try
+        {
+            return Ok(await _auth.GetProfileAsync(userId.Value, cancellationToken));
+        }
+        catch (AuthException ex)
+        {
+            return Error(ex);
+        }
+    }
+
+    [HttpPatch("me")]
+    [Authorize]
+    [EndpointSummary("Update the signed-in account profile")]
+    [EndpointDescription("Display name and email. The username is the sign-in email or mobile and is accepted only unchanged.")]
+    [ProducesResponseType(typeof(AccountProfile), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UpdateProfile(
+        [FromBody] UpdateProfileRequest? request,
+        CancellationToken cancellationToken)
+    {
+        var userId = CurrentUserId();
+        if (userId is null)
+            return Unauthorized(new { error = "Authentication failed.", code = AuthErrorCodes.AuthenticationFailed });
+
+        if (request is null)
+            return BadRequest(new { error = "A JSON body is required.", code = AuthErrorCodes.InvalidRequest });
+
+        try
+        {
+            return Ok(await _auth.UpdateProfileAsync(
+                userId.Value,
+                request,
+                User.FindFirstValue(ClaimTypes.Name),
+                cancellationToken));
+        }
+        catch (AuthException ex)
+        {
+            return Error(ex);
+        }
+    }
+
     /// <summary>
     /// Session introspection for trusted services (the Platform) that accept Gateway JWTs.
     /// Revocation is enforced by JwtBearer <c>OnTokenValidated</c>, so a signed-out token gets 401 here.

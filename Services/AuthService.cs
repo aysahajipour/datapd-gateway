@@ -624,6 +624,141 @@ public sealed class AuthService
         await _context.SaveChangesAsync(cancellationToken);
     }
 
+    // ==================================================
+    // Account profile
+    // ==================================================
+
+    private const int MaxProfileEmailLength = 200;
+
+    public async Task<AccountProfile> GetProfileAsync(
+        Guid userId,
+        CancellationToken cancellationToken = default) =>
+        ToProfile(await ActiveUserAsync(userId, cancellationToken));
+
+    /// <param name="tokenIdentifier">
+    /// Name claim of the caller's token; still accepted as the unchanged username after an email
+    /// change, until the next sign-in issues a token with the new identifier.
+    /// </param>
+    public async Task<AccountProfile> UpdateProfileAsync(
+        Guid userId,
+        UpdateProfileRequest request,
+        string? tokenIdentifier,
+        CancellationToken cancellationToken = default)
+    {
+        if (request.Username is null && request.DisplayName is null && request.Email is null)
+            throw new InvalidAuthRequestException("No profile fields to update.");
+
+        var displayName = request.DisplayName is null ? null : ValidateDisplayName(request.DisplayName);
+        var email = request.Email is null ? null : ValidateProfileEmail(request.Email);
+
+        var user = await ActiveUserAsync(userId, cancellationToken);
+
+        if (request.Username is not null && !IsSignInIdentifier(user, request.Username, tokenIdentifier))
+            throw new InvalidAuthRequestException(
+                "Username is your sign-in email or mobile number and cannot be changed.");
+
+        if (email is not null && !string.Equals(email, user.Email, StringComparison.Ordinal))
+        {
+            // Admin rights are granted by email when a token is issued, so an unverified
+            // self-service email must never be one of them. Same response as a taken email.
+            var taken = _jwt.IsAdminEmail(email) || await _context.Users.AnyAsync(
+                x => x.Id != user.Id && x.Email != null && x.Email.ToLower() == email,
+                cancellationToken);
+
+            if (taken)
+                throw EmailInUse();
+
+            user.Email = email;
+        }
+
+        if (displayName is not null)
+            user.Name = displayName;
+
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex)
+        {
+            _logger.LogWarning(ex, "Profile update unique constraint conflict userId={UserId}", user.Id);
+            throw EmailInUse();
+        }
+
+        return ToProfile(user);
+    }
+
+    private async Task<UserEntity> ActiveUserAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var user = await _context.Users.FirstOrDefaultAsync(x => x.Id == userId, cancellationToken);
+
+        return user is { IsActive: true } ? user : throw new AuthenticationFailedException();
+    }
+
+    private static AccountProfile ToProfile(UserEntity user) => new(
+        user.Id,
+        JwtService.SignInIdentifier(user),
+        string.IsNullOrWhiteSpace(user.Name) ? null : user.Name,
+        user.Email,
+        user.Phone ?? user.NormalizedPhone,
+        user.PhoneVerified);
+
+    private static bool IsSignInIdentifier(UserEntity user, string username, string? tokenIdentifier)
+    {
+        var candidate = username.Trim();
+        if (candidate.Length == 0)
+            return false;
+
+        if (string.Equals(candidate, JwtService.SignInIdentifier(user), StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(candidate, user.Email, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(candidate, tokenIdentifier?.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return user.NormalizedPhone is not null &&
+               SmsIrMobileNormalizer.TryNormalize(candidate, out var phone) &&
+               phone == user.NormalizedPhone;
+    }
+
+    private static string ValidateDisplayName(string displayName)
+    {
+        var trimmed = displayName.Trim();
+
+        if (trimmed.Length is < 2 or > 64)
+            throw new InvalidAuthRequestException("Display name must be 2 to 64 characters.");
+
+        if (trimmed.Any(char.IsControl))
+            throw new InvalidAuthRequestException("Display name contains invalid characters.");
+
+        return trimmed;
+    }
+
+    private static string ValidateProfileEmail(string email)
+    {
+        var trimmed = email.Trim().ToLowerInvariant();
+
+        if (trimmed.Length == 0)
+            throw new InvalidAuthRequestException("Email is required.");
+
+        if (trimmed.Length > MaxProfileEmailLength)
+            throw new InvalidAuthRequestException($"Email must be at most {MaxProfileEmailLength} characters.");
+
+        var at = trimmed.IndexOf('@');
+        var valid =
+            at > 0 &&
+            at == trimmed.LastIndexOf('@') &&
+            trimmed.IndexOf('.', at) > at + 1 &&
+            !trimmed.EndsWith('.') &&
+            !trimmed.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) &&
+            System.Net.Mail.MailAddress.TryCreate(trimmed, out var parsed) &&
+            parsed.Address == trimmed;
+
+        return valid ? trimmed : throw new InvalidAuthRequestException("Invalid email address.");
+    }
+
+    private static AuthException EmailInUse() =>
+        new(StatusCodes.Status409Conflict, "Email is already in use.", AuthErrorCodes.EmailInUse);
+
     private static string? NormalizeEmail(string? email)
     {
         if (string.IsNullOrWhiteSpace(email))

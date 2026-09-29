@@ -30,11 +30,7 @@ public sealed class JwtService
             securityKey,
             SecurityAlgorithms.HmacSha256);
 
-        // Phone-first accounts have no email, so the display identifier falls back to the phone.
-        var displayName =
-            user.Email
-            ?? user.NormalizedPhone
-            ?? user.Id.ToString();
+        var displayName = SignInIdentifier(user);
 
         var claims = new List<Claim>
         {
@@ -101,7 +97,16 @@ public sealed class JwtService
             .WriteToken(token);
     }
 
-    private bool IsAdminEmail(string? email)
+    /// <summary>
+    /// The identifier carried in the Name claim. Phone-first accounts have no email, so it
+    /// falls back to the phone.
+    /// </summary>
+    public static string SignInIdentifier(UserEntity user) =>
+        user.Email
+        ?? user.NormalizedPhone
+        ?? user.Id.ToString();
+
+    public bool IsAdminEmail(string? email)
     {
         if (string.IsNullOrWhiteSpace(email))
             return false;
