@@ -123,8 +123,12 @@ public sealed class WebSearchAugmenter : IWebSearchAugmenter
 
         if (included == 0)
         {
+            // Must not read as "report the failure": the model then refuses ordinary questions.
             header
-                .AppendLine("The search returned no usable results. Tell the user no web results were found and do not cite or invent web sources.")
+                .AppendLine(
+                    "The search returned no results. Answer the question normally from your own knowledge, exactly as " +
+                    "you would without web search. Do not cite or invent web sources, links or [n] citations. Only if " +
+                    "the answer depends on recent information you may not have, say so briefly.")
                 .Append(ContextEnd);
 
             return (header.ToString(), 0);

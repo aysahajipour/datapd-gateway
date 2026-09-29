@@ -155,7 +155,48 @@ public sealed class WebSearchTests
         Assert.Equal(1, harness.Gateway.Calls);
         Assert.Equal("no_results", harness.HttpContext.Response.Headers["X-Web-Search"].ToString());
         Assert.Equal("0", harness.HttpContext.Response.Headers["X-Web-Search-Results"].ToString());
-        Assert.Contains("no usable results", harness.Gateway.ForwardedBody);
+        AssertAnswersNormallyWithoutSources(harness.Gateway.ForwardedBody!);
+    }
+
+    [Fact]
+    public async Task ZeroResults_Streaming_StillStreams_AndAnswersNormally()
+    {
+        var harness = Harness.WithFakeClient(EnabledOptions());
+        harness.Tracker.Hits = [];
+        harness.Gateway.Respond = SseResponse;
+
+        var result = await harness.SendAsync("""{"model":"m","messages":[{"role":"user","content":"پایتخت فرانسه کجاست؟"}],"stream":true,"web_search":{"enabled":true,"fallback":true}}""");
+
+        Assert.IsType<EmptyResult>(result);
+        Assert.Equal(1, harness.Tracker.Calls);
+        Assert.Equal(1, harness.Gateway.Calls);
+        Assert.Equal("no_results", harness.HttpContext.Response.Headers["X-Web-Search"].ToString());
+        Assert.Equal(SseBody, harness.ResponseBody);
+        AssertAnswersNormallyWithoutSources(harness.Gateway.ForwardedBody!);
+    }
+
+    [Fact]
+    public async Task ZeroResults_WhenNoHitFitsTheBudget_UsesTheSameNormalAnswerNote()
+    {
+        var options = EnabledOptions();
+        options.MaxContextChars = 500;
+        var harness = Harness.WithFakeClient(options);
+        harness.Tracker.Hits = [new WebSearchHit("t", "https://example.org/x", new string('s', 2000))];
+
+        await harness.SendAsync("""{"model":"m","messages":[{"role":"user","content":"q"}],"web_search":{"enabled":true,"fallback":true}}""");
+
+        Assert.Equal("no_results", harness.HttpContext.Response.Headers["X-Web-Search"].ToString());
+        AssertAnswersNormallyWithoutSources(harness.Gateway.ForwardedBody!);
+        Assert.DoesNotContain("https://example.org/x", harness.Gateway.ForwardedBody);
+    }
+
+    private static void AssertAnswersNormallyWithoutSources(string forwarded)
+    {
+        Assert.Contains("Answer the question normally from your own knowledge", forwarded);
+        Assert.Contains("Do not cite or invent web sources", forwarded);
+        Assert.DoesNotContain("Tell the user", forwarded);
+        Assert.DoesNotContain("no web results were found", forwarded);
+        Assert.DoesNotContain("cite sources as [n]", forwarded);
     }
 
     [Fact]
@@ -472,6 +513,7 @@ public sealed class WebSearchTests
 
         Assert.Equal("no_results", harness.HttpContext.Response.Headers["X-Web-Search"].ToString());
         Assert.False(harness.HttpContext.Response.Headers.ContainsKey("X-Web-Search-Error"));
+        AssertAnswersNormallyWithoutSources(harness.Gateway.ForwardedBody!);
     }
 
     [Fact]
