@@ -93,6 +93,11 @@ public sealed class WebSearchClient : IWebSearchClient
             _logger.LogWarning("WebSearch unreachable Error={Error}", ex.HttpRequestError);
             throw new WebSearchException(WebSearchFailure.Unavailable, ex);
         }
+        catch (IOException ex)
+        {
+            _logger.LogWarning("WebSearch connection dropped Error={Error}", ex.GetType().Name);
+            throw new WebSearchException(WebSearchFailure.Unavailable, ex);
+        }
     }
 
     internal static Uri BuildRequestUri(Uri baseUri, string query)

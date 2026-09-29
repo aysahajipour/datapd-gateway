@@ -27,6 +27,9 @@ public sealed class WebSearchException : Exception
 
     public WebSearchFailure Failure { get; }
 
+    /// <summary>The caller's request was unusable; answering without search would not fix it.</summary>
+    public bool IsRequestError => Failure is WebSearchFailure.InvalidRequest or WebSearchFailure.QueryMissing;
+
     public int StatusCode { get; }
 
     public string ErrorType { get; }

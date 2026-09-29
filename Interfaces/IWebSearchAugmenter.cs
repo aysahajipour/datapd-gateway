@@ -11,4 +11,10 @@ public interface IWebSearchAugmenter
     Task<WebSearchAugmentation> AugmentAsync(
         OpenAIChatRequest request,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Tells the model that search was attempted but unavailable, so it answers without
+    /// web sources and never cites any.
+    /// </summary>
+    WebSearchAugmentation ApplyUnavailable(OpenAIChatRequest request, string failureCode);
 }

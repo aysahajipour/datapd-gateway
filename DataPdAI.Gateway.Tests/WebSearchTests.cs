@@ -357,6 +357,179 @@ public sealed class WebSearchTests
     }
 
     // ------------------------------------------------------------------
+    // fallback: answer without web results when search cannot run
+    // ------------------------------------------------------------------
+
+    private const string FallbackRequestJson =
+        """{"model":"m","messages":[{"role":"system","content":"be brief"},{"role":"user","content":"private-question-text"}],"web_search":{"enabled":true,"fallback":true}}""";
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, """{"success":false,"error":"Unauthorized."}""", "web_search_auth_failed")]
+    [InlineData(HttpStatusCode.BadGateway, """{"success":false,"error":"Web search failed."}""", "web_search_upstream_error")]
+    [InlineData(HttpStatusCode.OK, "<html>not json</html>", "web_search_invalid_response")]
+    public async Task Fallback_UpstreamFailure_CallsModelOnce_AndReportsUnavailable(
+        HttpStatusCode upstreamStatus,
+        string upstreamBody,
+        string expectedCode)
+    {
+        var handler = new StubHandler { Status = upstreamStatus, Body = upstreamBody };
+        var harness = Harness.WithRealClient(EnabledOptions(), handler);
+
+        var result = await harness.SendAsync(FallbackRequestJson);
+
+        Assert.IsType<EmptyResult>(result);
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(1, harness.Gateway.Calls);
+        AssertUnavailable(harness, expectedCode);
+        harness.AssertSecretNotLeaked(result);
+        Assert.DoesNotContain(harness.Logs.Messages, m => m.Contains("private-question-text", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Fallback_Timeout_StillAnswers()
+    {
+        var options = EnabledOptions();
+        options.TimeoutSeconds = 1;
+        var handler = new StubHandler { Delay = TimeSpan.FromSeconds(10), Body = SampleResponse(1) };
+        var harness = Harness.WithRealClient(options, handler);
+
+        var result = await harness.SendAsync(FallbackRequestJson);
+
+        Assert.IsType<EmptyResult>(result);
+        Assert.Equal(1, harness.Gateway.Calls);
+        AssertUnavailable(harness, "web_search_timeout");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fallback_ConnectionFailure_StillAnswers(bool ioException)
+    {
+        var handler = new StubHandler
+        {
+            Throw = ioException
+                ? new IOException("connection reset")
+                : new HttpRequestException("Connection refused (websearch.internal:5070)")
+        };
+        var harness = Harness.WithRealClient(EnabledOptions(), handler);
+
+        var result = await harness.SendAsync(FallbackRequestJson);
+
+        Assert.IsType<EmptyResult>(result);
+        Assert.Equal(1, harness.Gateway.Calls);
+        AssertUnavailable(harness, "web_search_unavailable");
+    }
+
+    [Fact]
+    public async Task Fallback_StreamingRequest_StillStreams()
+    {
+        var handler = new StubHandler { Throw = new HttpRequestException("Connection refused") };
+        var harness = Harness.WithRealClient(EnabledOptions(), handler);
+        harness.Gateway.Respond = SseResponse;
+
+        var result = await harness.SendAsync("""{"model":"m","messages":[{"role":"user","content":"news"}],"stream":true,"web_search":{"enabled":true,"fallback":true}}""");
+
+        Assert.IsType<EmptyResult>(result);
+        Assert.Equal(SseBody, harness.ResponseBody);
+        Assert.StartsWith("text/event-stream", harness.HttpContext.Response.ContentType);
+        Assert.Equal("unavailable", harness.HttpContext.Response.Headers["X-Web-Search"].ToString());
+    }
+
+    [Fact]
+    public async Task Fallback_WhenFeatureDisabled_AnswersWithoutBuildingClient()
+    {
+        var harness = Harness.WithFakeClient(new WebSearchOptions { Enabled = false });
+
+        var result = await harness.SendAsync(FallbackRequestJson);
+
+        Assert.IsType<EmptyResult>(result);
+        Assert.Equal(0, harness.Tracker.ClientConstructed);
+        Assert.Equal(1, harness.Gateway.Calls);
+        AssertUnavailable(harness, "web_search_disabled");
+    }
+
+    [Fact]
+    public async Task Fallback_SuccessfulSearch_IsUnchanged()
+    {
+        var harness = Harness.WithFakeClient(EnabledOptions());
+
+        await harness.SendAsync(FallbackRequestJson);
+
+        Assert.Equal(1, harness.Tracker.Calls);
+        Assert.Equal("used", harness.HttpContext.Response.Headers["X-Web-Search"].ToString());
+        Assert.False(harness.HttpContext.Response.Headers.ContainsKey("X-Web-Search-Error"));
+        Assert.Contains("URL: https://example.org/1", harness.Gateway.ForwardedBody);
+        Assert.DoesNotContain("fallback", harness.Gateway.ForwardedBody);
+    }
+
+    [Fact]
+    public async Task Fallback_NoResults_IsStillReportedAsNoResults()
+    {
+        var harness = Harness.WithFakeClient(EnabledOptions());
+        harness.Tracker.Hits = [];
+
+        await harness.SendAsync(FallbackRequestJson);
+
+        Assert.Equal("no_results", harness.HttpContext.Response.Headers["X-Web-Search"].ToString());
+        Assert.False(harness.HttpContext.Response.Headers.ContainsKey("X-Web-Search-Error"));
+    }
+
+    [Fact]
+    public async Task Fallback_DoesNotHideRequestErrors()
+    {
+        var harness = Harness.WithFakeClient(EnabledOptions());
+
+        var result = await harness.SendAsync("""{"model":"m","messages":[{"role":"user","content":"   "}],"web_search":{"enabled":true,"fallback":true}}""");
+
+        AssertStructuredError(result, 400, "web_search_query_missing");
+        Assert.Equal(0, harness.Gateway.Calls);
+    }
+
+    [Theory]
+    [InlineData("""{"enabled":true,"fallback":"yes"}""")]
+    [InlineData("""{"enabled":true,"fallback":1}""")]
+    public async Task MalformedFallback_Returns400_WithoutSearching(string option)
+    {
+        var harness = Harness.WithFakeClient(EnabledOptions());
+
+        var result = await harness.SendAsync($$"""{"model":"m","messages":[{"role":"user","content":"q"}],"web_search":{{option}}}""");
+
+        AssertStructuredError(result, 400, "invalid_web_search");
+        Assert.Equal(0, harness.Tracker.Calls);
+        Assert.Equal(0, harness.Gateway.Calls);
+    }
+
+    [Fact]
+    public async Task FallbackFalse_KeepsStrictError()
+    {
+        var handler = new StubHandler { Throw = new HttpRequestException("Connection refused") };
+        var harness = Harness.WithRealClient(EnabledOptions(), handler);
+
+        var result = await harness.SendAsync("""{"model":"m","messages":[{"role":"user","content":"q"}],"web_search":{"enabled":true,"fallback":false}}""");
+
+        AssertStructuredError(result, 503, "web_search_unavailable");
+        Assert.Equal(0, harness.Gateway.Calls);
+    }
+
+    private static void AssertUnavailable(Harness harness, string expectedCode)
+    {
+        var headers = harness.HttpContext.Response.Headers;
+        Assert.Equal("unavailable", headers["X-Web-Search"].ToString());
+        Assert.Equal("0", headers["X-Web-Search-Results"].ToString());
+        Assert.Equal(expectedCode, headers["X-Web-Search-Error"].ToString());
+
+        using var forwarded = JsonDocument.Parse(harness.Gateway.ForwardedBody!);
+        Assert.False(forwarded.RootElement.TryGetProperty("web_search", out _));
+        var messages = forwarded.RootElement.GetProperty("messages");
+        var system = messages[0].GetProperty("content").GetString()!;
+        Assert.Equal("system", messages[0].GetProperty("role").GetString());
+        Assert.Contains("was unavailable", system);
+        Assert.Contains("do not cite or invent web sources", system);
+        Assert.DoesNotContain("URL:", system);
+        Assert.Equal(1, messages.EnumerateArray().Count(m => m.GetProperty("role").GetString() == "system"));
+    }
+
+    // ------------------------------------------------------------------
     // Request validation and configuration
     // ------------------------------------------------------------------
 

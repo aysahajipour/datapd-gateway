@@ -54,19 +54,33 @@ public class OpenAIController : ControllerBase
 
                 if (WebSearchRequestOption.IsEnabled(webSearchOption))
                 {
+                    var allowFallback = WebSearchRequestOption.AllowsFallback(webSearchOption);
+
                     var augmenter = HttpContext.RequestServices
                         .GetRequiredService<IWebSearchAugmenter>();
 
-                    webSearch = await augmenter.AugmentAsync(
-                        request,
-                        cancellationToken);
+                    try
+                    {
+                        webSearch = await augmenter.AugmentAsync(
+                            request,
+                            cancellationToken);
 
-                    _logger.LogInformation(
-                        "WebSearch applied Status={Status} Results={Results} ContextChars={ContextChars} RequestId={RequestId}",
-                        webSearch.Status,
-                        webSearch.ResultCount,
-                        webSearch.ContextChars,
-                        HttpContext.TraceIdentifier);
+                        _logger.LogInformation(
+                            "WebSearch applied Status={Status} Results={Results} ContextChars={ContextChars} RequestId={RequestId}",
+                            webSearch.Status,
+                            webSearch.ResultCount,
+                            webSearch.ContextChars,
+                            HttpContext.TraceIdentifier);
+                    }
+                    catch (WebSearchException ex) when (allowFallback && !ex.IsRequestError)
+                    {
+                        webSearch = augmenter.ApplyUnavailable(request, ex.Code);
+
+                        _logger.LogWarning(
+                            "WebSearch unavailable, answering without web results Code={Code} RequestId={RequestId}",
+                            ex.Code,
+                            HttpContext.TraceIdentifier);
+                    }
                 }
             }
 
@@ -137,6 +151,9 @@ public class OpenAIController : ControllerBase
                 Response.Headers["X-Web-Search"] = webSearch.Status;
                 Response.Headers["X-Web-Search-Results"] =
                     webSearch.ResultCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+                if (webSearch.FailureCode is not null)
+                    Response.Headers["X-Web-Search-Error"] = webSearch.FailureCode;
             }
 
             var contentType =

@@ -54,6 +54,22 @@ public sealed class WebSearchAugmenter : IWebSearchAugmenter
         return new WebSearchAugmentation(context.IncludedResults, context.Text.Length);
     }
 
+    public WebSearchAugmentation ApplyUnavailable(OpenAIChatRequest request, string failureCode)
+    {
+        var note = new StringBuilder()
+            .AppendLine(ContextStart)
+            .AppendLine(
+                "Web search was attempted for this question but was unavailable, so no web results are available. " +
+                "Answer from your own knowledge, do not cite or invent web sources or links, and if the answer depends " +
+                "on recent information, briefly say (in the language of your answer) that live web results could not be checked.")
+            .Append(ContextEnd)
+            .ToString();
+
+        InjectContext(request, note);
+
+        return new WebSearchAugmentation(0, note.Length, failureCode);
+    }
+
     internal static string ExtractQuery(OpenAIChatRequest request, int maxChars)
     {
         var latestUser = request.Messages

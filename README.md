@@ -111,6 +111,12 @@ unchanged. If search was requested but cannot run, the gateway returns a structu
 not call the model: `503 web_search_disabled|web_search_timeout|web_search_unavailable` or
 `502 web_search_auth_failed|web_search_upstream_error|web_search_invalid_response`.
 
+Add `"fallback": true` (`"web_search": {"enabled": true, "fallback": true}`) to answer anyway when
+search cannot run: the model is told no web results are available and must not cite any, and the
+response carries `X-Web-Search: unavailable`, `X-Web-Search-Results: 0` and
+`X-Web-Search-Error: <one of the codes above>`. Request errors (`invalid_web_search`,
+`web_search_query_missing`) still return 400.
+
 Configuration (`WebSearch` section, env `WebSearch__*`): `Enabled` (default `false`), `BaseUrl`,
 `InternalSecret`, `AuthHeaderName` (default `X-Internal-Secret`), `TimeoutSeconds`, `MaxResults`,
 `MaxSnippetChars`, `MaxContextChars`, `MaxQueryChars`. See `deploy/websearch.gateway.env.example`.
