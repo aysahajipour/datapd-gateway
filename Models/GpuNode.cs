@@ -1,4 +1,4 @@
-﻿namespace DataPdAI.Gateway.Models;
+namespace DataPdAI.Gateway.Models;
 
 public class GpuNode
 {
@@ -79,4 +79,7 @@ public class GpuNode
     public int ConsecutiveSuccesses { get; set; }
 
     public DateTime? CircuitOpenedAt { get; set; }
+
+    // Guards the single probe allowed while the circuit is HalfOpen.
+    public bool HalfOpenProbeInProgress { get; set; }
 }

@@ -92,11 +92,24 @@ public class NodeManager : INodeManager
                 CurrentModel = _defaultModel
             };
 
-            // If EF loaded the related Models navigation,
-            // prefer the active model from the database.
+            // Prefer the configured default model when it is active
+            // on this node. Fall back to the first active model only
+            // when the configured default is not available.
             var activeModel =
                 entity.Models?
-                    .FirstOrDefault(m => m.IsActive);
+                    .FirstOrDefault(m =>
+                        m.IsActive &&
+                        string.Equals(
+                            m.Name,
+                            _defaultModel,
+                            StringComparison.OrdinalIgnoreCase));
+
+            if (activeModel == null)
+            {
+                activeModel =
+                    entity.Models?
+                        .FirstOrDefault(m => m.IsActive);
+            }
 
             if (activeModel != null &&
                 !string.IsNullOrWhiteSpace(activeModel.Name))
@@ -143,7 +156,6 @@ public class NodeManager : INodeManager
         return _nodes.Values
             .Where(node =>
                 node.IsHealthy &&
-                node.CircuitState != CircuitState.Open &&
                 node.MaxConcurrentRequests > 0 &&
                 node.ActiveRequests < node.MaxConcurrentRequests)
             .ToList();
@@ -183,7 +195,6 @@ public class NodeManager : INodeManager
 
         var available =
             healthy &&
-            circuitClosed &&
             hasCapacity &&
             belowLimit;
 

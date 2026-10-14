@@ -692,6 +692,18 @@ public sealed class WebSearchTests
         Assert.False(string.IsNullOrWhiteSpace(error.Error.Message));
     }
 
+    private sealed class NoOpWebSearchOrchestrator : IWebSearchOrchestrator
+    {
+        public Task<HttpResponseMessage> ExecuteAsync(
+            OpenAIChatRequest request,
+            HttpContext httpContext,
+            CancellationToken cancellationToken)
+        {
+            throw new InvalidOperationException(
+                "WebSearch orchestrator should not be called by this test harness.");
+        }
+    }
+
     private sealed class Harness
     {
         private Harness(WebSearchOptions options, Action<IServiceCollection, Tracker> registerClient)
@@ -716,7 +728,8 @@ public sealed class WebSearchTests
             Controller = new OpenAIController(
                 Gateway,
                 provider.GetRequiredService<ILogger<OpenAIController>>(),
-                new SseStreamProcessor(provider.GetRequiredService<ILogger<SseStreamProcessor>>(), new StreamMetrics()))
+                new SseStreamProcessor(provider.GetRequiredService<ILogger<SseStreamProcessor>>(), new StreamMetrics()),
+                new NoOpWebSearchOrchestrator())
             {
                 ControllerContext = new ControllerContext { HttpContext = HttpContext }
             };

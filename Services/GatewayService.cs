@@ -104,8 +104,7 @@ public class GatewayService : IGatewayService
             candidateNodes
                 .Where(node =>
                     node.IsHealthy &&
-                    _nodeManager.IsAvailable(node) &&
-                    _circuitBreaker.CanExecute(node))
+                    _nodeManager.IsAvailable(node))
                 .ToList();
 
         if (routingNodes.Count == 0)
@@ -217,8 +216,6 @@ public class GatewayService : IGatewayService
                             node.Name,
                             response.StatusCode);
 
-                        _nodeManager.ReportFailure(
-                            node.Name);
 
                         _circuitBreaker.RecordFailure(
                             node);
@@ -267,8 +264,6 @@ public class GatewayService : IGatewayService
                     var latencyMs =
                         stopwatch.Elapsed.TotalMilliseconds;
 
-                    _nodeManager.ReportSuccess(
-                        node.Name);
 
                     _nodeManager.UpdateLatency(
                         node.Name,
@@ -356,8 +351,6 @@ public class GatewayService : IGatewayService
                         "Node {Node} failed",
                         node.Name);
 
-                    _nodeManager.ReportFailure(
-                        node.Name);
 
                     _circuitBreaker.RecordFailure(
                         node);

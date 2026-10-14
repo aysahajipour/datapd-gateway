@@ -160,6 +160,16 @@ public class RequestBuilder : IRequestBuilder
                     Dictionary<string, JsonElement>>(json)
                 ?? new();
 
+            _logger.LogInformation(
+                "TOKEN LIMIT DEBUG => Model={Model} max_tokens={MaxTokens} max_completion_tokens={MaxCompletionTokens}",
+                modelOverride,
+                request.TryGetValue("max_tokens", out var debugMaxTokens)
+                    ? debugMaxTokens.ToString()
+                    : "<missing>",
+                request.TryGetValue("max_completion_tokens", out var debugMaxCompletionTokens)
+                    ? debugMaxCompletionTokens.ToString()
+                    : "<missing>");
+
             // Qwen-only: disable thinking mode when the routed model is Qwen.
             if (!string.IsNullOrWhiteSpace(modelOverride) &&
                 modelOverride.Contains("qwen", StringComparison.OrdinalIgnoreCase))
@@ -177,6 +187,25 @@ public class RequestBuilder : IRequestBuilder
                         JsonSerializer.Serialize(
                             thinkingSettings))
                     .RootElement;
+
+                // Qwen3-14B: use the configured 7000-token output ceiling
+                // when the client did not explicitly provide either
+                // max_tokens or max_completion_tokens.
+                if (modelOverride.Equals(
+                        "Qwen/Qwen3-14B-AWQ",
+                        StringComparison.OrdinalIgnoreCase) &&
+                    (!request.TryGetValue("max_tokens", out var maxTokens) ||
+                     maxTokens.ValueKind == JsonValueKind.Null) &&
+                    (!request.TryGetValue("max_completion_tokens", out var maxCompletionTokens) ||
+                     maxCompletionTokens.ValueKind == JsonValueKind.Null))
+                {
+                    request["max_tokens"] =
+                        JsonDocument.Parse("7000")
+                            .RootElement;
+
+                    _logger.LogInformation(
+                        "Qwen3-14B output limit applied => max_tokens=7000");
+                }
             }
 
             // --------------------------------------------------------

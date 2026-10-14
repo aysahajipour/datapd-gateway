@@ -13,15 +13,18 @@ public class OpenAIController : ControllerBase
     private readonly IGatewayService _gatewayService;
     private readonly ILogger<OpenAIController> _logger;
     private readonly IStreamProcessor _streamProcessor;
+    private readonly IWebSearchOrchestrator _webSearchOrchestrator;
 
     public OpenAIController(
         IGatewayService gatewayService,
         ILogger<OpenAIController> logger,
-        IStreamProcessor streamProcessor)
+        IStreamProcessor streamProcessor,
+        IWebSearchOrchestrator webSearchOrchestrator)
     {
         _gatewayService = gatewayService;
         _logger = logger;
         _streamProcessor = streamProcessor;
+        _webSearchOrchestrator = webSearchOrchestrator;
     }
 
     [HttpPost("chat/completions")]
@@ -48,98 +51,63 @@ public class OpenAIController : ControllerBase
                 "MODEL FROM CONTROLLER => {Model}",
                 request.Model);
 
-            if (request.WebSearch is { } webSearchOption)
+            var webSearchEnabled =
+                request.WebSearch is { } webSearchOption &&
+                WebSearchRequestOption.IsEnabled(webSearchOption);
+
+            if (webSearchEnabled)
             {
+                /*
+                 * Native tool-calling WebSearch path.
+                 *
+                 * The orchestrator performs the internal decision pass,
+                 * executes WebSearch only when Qwen requests it, and then
+                 * performs the final model call.
+                 */
+                upstream = await _webSearchOrchestrator.ExecuteAsync(
+                    request,
+                    HttpContext,
+                    cancellationToken);
+            }
+            else
+            {
+                /*
+                 * Normal request path.
+                 *
+                 * WebSearch is not enabled and the original request is
+                 * forwarded exactly as before.
+                 */
                 request.WebSearch = null;
 
-                if (WebSearchRequestOption.IsEnabled(webSearchOption))
-                {
-                    var allowFallback = WebSearchRequestOption.AllowsFallback(webSearchOption);
+                var rebuiltBody =
+                    System.Text.Json.JsonSerializer.Serialize(
+                        request,
+                        new System.Text.Json.JsonSerializerOptions
+                        {
+                            PropertyNamingPolicy =
+                                System.Text.Json.JsonNamingPolicy.CamelCase,
+                            DefaultIgnoreCondition =
+                                System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+                        });
 
-                    var augmenter = HttpContext.RequestServices
-                        .GetRequiredService<IWebSearchAugmenter>();
+                var bodyBytes = Encoding.UTF8.GetBytes(rebuiltBody);
 
-                    try
-                    {
-                        webSearch = await augmenter.AugmentAsync(
-                            request,
-                            cancellationToken);
+                Request.Body = new MemoryStream(bodyBytes);
+                Request.ContentLength = bodyBytes.Length;
+                Request.ContentType = "application/json";
+                Request.Body.Position = 0;
 
-                        _logger.LogInformation(
-                            "WebSearch applied Status={Status} Results={Results} ContextChars={ContextChars} RequestId={RequestId}",
-                            webSearch.Status,
-                            webSearch.ResultCount,
-                            webSearch.ContextChars,
-                            HttpContext.TraceIdentifier);
-                    }
-                    catch (WebSearchException ex) when (allowFallback && !ex.IsRequestError)
-                    {
-                        webSearch = augmenter.ApplyUnavailable(request, ex.Code);
+                _logger.LogInformation(
+                    "OpenAI request accepted Model={Model} Stream={Stream} BodyLength={Length} RequestId={RequestId}",
+                    request.Model,
+                    request.Stream,
+                    bodyBytes.Length,
+                    HttpContext.TraceIdentifier);
 
-                        _logger.LogWarning(
-                            "WebSearch unavailable, answering without web results Code={Code} RequestId={RequestId}",
-                            ex.Code,
-                            HttpContext.TraceIdentifier);
-                    }
-                }
+                upstream = await _gatewayService.ForwardAsync(
+                    HttpContext,
+                    cancellationToken);
             }
-
-            /*
-             * IMPORTANT:
-             *
-             * ASP.NET Core model binding has already consumed
-             * Request.Body at this point.
-             *
-             * Enable buffering before model binding would be ideal,
-             * but since the body is already consumed, rebuild the
-             * request body from the successfully deserialized model.
-             *
-             * This guarantees GatewayService/RequestBuilder receives
-             * a non-empty JSON body.
-             */
-
-            var rebuiltBody = System.Text.Json.JsonSerializer.Serialize(
-                request,
-                new System.Text.Json.JsonSerializerOptions
-                {
-                    PropertyNamingPolicy =
-                        System.Text.Json.JsonNamingPolicy.CamelCase,
-                    DefaultIgnoreCondition =
-                        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-                });
-
-            /*
-             * Replace the consumed request body with a fresh stream.
-             */
-
-            var bodyBytes = Encoding.UTF8.GetBytes(rebuiltBody);
-
-            Request.Body = new MemoryStream(bodyBytes);
-
-            Request.ContentLength = bodyBytes.Length;
-
-            Request.ContentType = "application/json";
-
-            /*
-             * Make sure RequestBuilder starts from the beginning.
-             */
-
-            Request.Body.Position = 0;
-
-            _logger.LogInformation(
-                "OpenAI request accepted Model={Model} Stream={Stream} BodyLength={Length} RequestId={RequestId}",
-                request.Model,
-                request.Stream,
-                bodyBytes.Length,
-                HttpContext.TraceIdentifier);
-
-            /*
-             * Forward to GatewayService.
-             */
-
-            upstream = await _gatewayService.ForwardAsync(
-                HttpContext,
-                cancellationToken);
 
             Response.StatusCode =
                 (int)upstream.StatusCode;
@@ -220,6 +188,29 @@ public class OpenAIController : ControllerBase
                         Code = ex.Code
                     }
                 });
+        }
+        catch (CircuitOpenException ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Circuit breaker is open");
+
+            if (!Response.HasStarted)
+            {
+                return StatusCode(
+                    ex.StatusCode,
+                    new OpenAIErrorResponse
+                    {
+                        Error = new OpenAIError
+                        {
+                            Message = ex.Message,
+                            Type = ex.ErrorType,
+                            Code = ex.ErrorCode
+                        }
+                    });
+            }
+
+            return new EmptyResult();
         }
         catch (NoHealthyNodeException ex)
         {

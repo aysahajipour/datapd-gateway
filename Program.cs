@@ -324,6 +324,7 @@ var webSearchOptions = builder.Configuration
 webSearchOptions.Validate();
 
 builder.Services.AddScoped<IWebSearchAugmenter, WebSearchAugmenter>();
+builder.Services.AddScoped<IWebSearchOrchestrator, WebSearchOrchestrator>();
 
 if (webSearchOptions.Enabled)
 {
