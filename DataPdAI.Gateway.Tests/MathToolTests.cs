@@ -9,6 +9,25 @@ namespace DataPdAI.Gateway.Tests;
 public class MathToolTests
 {
     [Fact]
+    public async Task EducationUsesOnlyConfiguredInternalLibraryAndCanBeDisabled()
+    {
+        var handler=new EducationHandler();
+        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{{"Math:EducationEnabled","true"},{"Math:EducationUrl","http://library.internal:8080"}}).Build();
+        var bridge=new MathToolBridge(new HttpClient(handler),config);
+        var call=new MathToolBridge.Call("edu","{\"operation\":\"search_education\",\"expression\":\"chain rule\"}");
+        Assert.Contains("found",await bridge.Calculate(call,CancellationToken.None));
+        Assert.Equal("http://library.internal:8080/search",handler.Url);
+        var disabled=new MathToolBridge(new HttpClient(handler),new ConfigurationBuilder().Build());
+        Assert.Contains("education_disabled",await disabled.Calculate(call,CancellationToken.None));Assert.Equal(1,handler.Calls);
+    }
+    class EducationHandler:HttpMessageHandler {
+        public string? Url;public int Calls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct) {
+            Url=request.RequestUri!.ToString();Calls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{\"status\":\"found\",\"sources\":[]}")});
+        }
+    }
+    [Fact]
     public void ContinuationRequiresOperationAndExpressionAndSupportsFinishing()
     {
         var bridge=new MathToolBridge(new HttpClient(),new ConfigurationBuilder().Build());

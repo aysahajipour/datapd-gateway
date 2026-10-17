@@ -1,0 +1,18 @@
+Educational source attribution (corpus and excerpts only)
+
+Active Prelude to Calculus — Matthew Boelkins and contributing authors
+https://activecalculus.org/prelude/
+Active Calculus, 2nd Edition — Matthew Boelkins, David Austin, Steven Schlicker and contributing authors
+https://activecalculus.org/single/
+Active Calculus – Multivariable, 2nd Edition — Nicholas Long, Mitchel T. Keller and Steven Schlicker
+https://activecalculus.org/multi/
+These three works and their extracted text adaptations are licensed CC BY-SA 4.0:
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Introduction to Modern Statistics, 2nd Edition — Mine Cetinkaya-Rundel and Johanna Hardin; derived from work by David Diez, Christopher Barr and Mine Cetinkaya-Rundel
+https://openintro-ims.netlify.app/
+https://github.com/OpenIntroStat/ims
+This work and its extracted text adaptations are licensed CC BY-SA 3.0:
+https://creativecommons.org/licenses/by-sa/3.0/
+
+Changes by VitMeet: text extraction, navigation/images/code removal, whitespace normalization, chunking and indexing. Source-based educational adaptations retain the displayed source license. No endorsement by the original authors or publishers is implied. See corpus.json for per-section URLs, hashes, snapshot time, license evidence and the statistics source revision. Original images/logos are not included. The accompanying application code is not relicensed by this notice.
