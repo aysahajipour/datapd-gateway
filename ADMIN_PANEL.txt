@@ -1,0 +1,60 @@
+VitMeet admin panel — release notes (2026-10-17)
+
+Scope
+  The existing Gateway Users table remains the account authority. New endpoints:
+  GET /api/admin/users?search=&active=&page=1&pageSize=20
+  GET /api/admin/users/summary
+  PUT /api/admin/users/{guid} {"isActive":true,"monthlyRequestLimit":200}
+  All endpoints require a valid JWT with the Admin role. Responses never return
+  password hashes, OTPs or service keys. PUT records before/after values and actor
+  ID in AdminAudits in the same SaveChanges transaction. No account deletion,
+  arbitrary role editor or chat-content browsing is included.
+
+Quota semantics
+  MonthlyRequestLimit=null means unlimited; zero blocks new signed-in requests.
+  MonthlyRequests counts admitted /v1/chat/completions attempts, including requests
+  whose model call later fails or is cancelled. It is not a token/billing counter.
+  UTC Gregorian month boundaries are used. A single conditional SQL UPDATE enforces
+  the cap across concurrent requests/replicas and resets the counter next month.
+  Historic per-user consumption cannot be reconstructed from the shared service
+  key; counters start at zero at rollout. Anonymous guests and API-key-only clients
+  retain the existing policy and are excluded from this per-account counter.
+  This is not a new guest-abuse prevention or organization billing system.
+
+Authentication
+  Frontend BFF forwards the user's JWT alongside its X-API-Key for inference.
+  Gateway validates the key and JWT independently. Every JWT request verifies the
+  account is still active; Platform session introspection also benefits from this.
+  Existing admin tokens are rejected if their stored email loses admin eligibility.
+  Disabling self or an administrative account via this panel is rejected.
+  Registration cannot claim a reserved administrator email.
+  Administrator configuration still uses Security:AdminEmails (or the existing
+  system account). Provision only a trusted, already verified account through the
+  controlled server configuration. Never put passwords or signing keys in Git.
+
+Rollout (not executed on production by this change)
+  1. Back up the Gateway database and record current Gateway/frontend image tags.
+  2. Apply deploy/admin-panel-migration.sql to the Gateway PostgreSQL database
+     with the deployment operator's normal secret-managed connection. This script
+     expects the existing InitialCreate_PostgreSQL migration. Test on staging first.
+     Alternatively set GATEWAY_MIGRATION_CONNECTION in the operator environment
+     and run: dotnet ef database update --project <gateway-project-path>
+  3. Build and deploy Gateway from codex/admin-panel, then the matching frontend.
+     Deploy Gateway first: old BFF versions do not forward the user JWT for quotas.
+     Do not activate quota promises until both versions have been deployed.
+  4. Sign in with an existing configured admin account and visit /admin.html.
+     Verify normal user gets 403, inactive token gets 401, and cap=0 gives 429 for
+     signed-in chat. Verify login, history and a real streamed model reply.
+  5. Check request counters and one AdminAudits record after an account change.
+  To roll back, restore old frontend then Gateway image. Added columns/table are
+  backward compatible and can remain to preserve audit data. Old images do not
+  enforce new quotas or account-state checks; do not claim enforcement after rollback.
+
+Validation
+  Frontend: 275 tests passed; npm run build passed.
+  Gateway: 200 tests, 165 passed, 35 existing WebSearchTests failures remain.
+  Eight added tests cover PostgreSQL migrations, concurrent quota admission,
+  month rollover, access control, disabled sessions, persistence/audit and
+  combined JWT + service-key handling. Existing related tests also pass.
+  Browser review used synthetic users, not production customer data, at desktop
+  and mobile widths. No production deployment or database mutation was performed.

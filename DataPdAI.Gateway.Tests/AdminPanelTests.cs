@@ -1,0 +1,138 @@
+using System.Security.Claims;
+using System.Text.Json;
+using DataPdAI.Gateway.Configuration;
+using DataPdAI.Gateway.Controllers;
+using DataPdAI.Gateway.Middleware;
+using DataPdAI.Gateway.Persistence;
+using DataPdAI.Gateway.Persistence.Entities;
+using DataPdAI.Gateway.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Testcontainers.PostgreSql;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Hosting;
+using System.Net;
+using System.Net.Http.Headers;
+using Microsoft.Extensions.Hosting;
+
+namespace DataPdAI.Gateway.Tests;
+
+public sealed class AdminPanelTests : IAsyncLifetime
+{
+    private sealed class Factory(Dictionary<string,string?> config) : WebApplicationFactory<Program>
+    {
+        protected override IHost CreateHost(IHostBuilder builder)
+        {
+            builder.ConfigureHostConfiguration(c => c.AddInMemoryCollection(config));
+            return base.CreateHost(builder);
+        }
+    }
+    private readonly PostgreSqlContainer postgres = new PostgreSqlBuilder().WithImage("postgres:16-alpine").Build();
+    public async Task InitializeAsync() { await postgres.StartAsync(); await using var db = Db(); await db.Database.MigrateAsync(); }
+    public Task DisposeAsync() => postgres.DisposeAsync().AsTask();
+    private GatewayDbContext Db() => new(new DbContextOptionsBuilder<GatewayDbContext>().UseNpgsql(postgres.GetConnectionString()).Options);
+    private static JwtService Jwt() => new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?> {
+        ["Jwt:Key"] = "admin-tests-only-key-not-used-outside-tests-12345"
+    }).Build());
+    private static DefaultHttpContext Context(Guid user, bool admin = false) {
+        var ctx = new DefaultHttpContext(); ctx.Response.Body = new MemoryStream();
+        ctx.User = new ClaimsPrincipal(new ClaimsIdentity(new[] {
+            new Claim(ClaimTypes.NameIdentifier,user.ToString()), new Claim(ClaimTypes.Role,admin ? "Admin" : "User")
+        },"tests"));
+        ctx.Request.Headers.Authorization = "Bearer test.user.signature";
+        ctx.Request.Path = "/v1/chat/completions"; return ctx;
+    }
+    private async Task<UserEntity> Seed(int? limit = null, bool active = true) {
+        await using var db = Db(); var user = new UserEntity { Id = Guid.NewGuid(), Name = "کاربر آزمایشی", MonthlyRequestLimit = limit, IsActive = active };
+        db.Users.Add(user); await db.SaveChangesAsync(); return user;
+    }
+    [Fact]
+    public async Task Http_pipeline_enforces_admin_role_and_disabled_sessions()
+    {
+        var ordinary = await Seed();
+        var admin = await Seed();
+        await using (var db = Db()) {
+            await db.Users.Where(u=>u.Id==admin.Id).ExecuteUpdateAsync(s=>s.SetProperty(u=>u.Email,SecurityOptions.SystemAdminEmail));
+            admin.Email=SecurityOptions.SystemAdminEmail;
+        }
+        var config = new Dictionary<string,string?> {
+            ["Jwt:Key"]="admin-tests-only-key-not-used-outside-tests-12345",
+            ["Jwt:Issuer"]="DataPdAI.Gateway", ["Jwt:Audience"]="DataPdAI.Gateway",
+            ["ConnectionStrings:GatewayDatabase"]=postgres.GetConnectionString(),
+            ["RateLimit:Enabled"]="false", ["ApiKey:Enabled"]="false",
+            ["Otp:Enabled"]="false", ["Sms:Enabled"]="false"
+        };
+        await using var factory = new Factory(config).WithWebHostBuilder(b => {
+            b.UseEnvironment("Development");
+            b.ConfigureAppConfiguration((_,c)=>c.AddInMemoryCollection(config));
+        });
+        using var client=factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync("/api/admin/users")).StatusCode);
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Jwt().GenerateToken(ordinary));
+        Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync("/api/admin/users")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/auth/session")).StatusCode);
+        await using (var db = Db()) await db.Users.Where(u=>u.Id==ordinary.Id).ExecuteUpdateAsync(s=>s.SetProperty(u=>u.IsActive,false));
+        Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync("/api/auth/session")).StatusCode);
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Jwt().GenerateToken(admin));
+        Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/admin/users")).StatusCode);
+        await using (var db = Db()) await db.Users.Where(u=>u.Id==admin.Id).ExecuteUpdateAsync(s=>s.SetProperty(u=>u.Email,"former@example.test"));
+        Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync("/api/admin/users")).StatusCode);
+    }
+    [Fact]
+    public void All_admin_user_actions_require_admin_role() {
+        var attribute = (AuthorizeAttribute)Attribute.GetCustomAttribute(typeof(AdminUsersController),typeof(AuthorizeAttribute))!;
+        Assert.Equal(SecurityOptions.AdminRole,attribute.Roles);
+    }
+    [Fact]
+    public async Task Search_never_exposes_passwords_and_rejects_invalid_pages() {
+        var user = await Seed(); await using var db = Db();
+        var controller = new AdminUsersController(db,Jwt());
+        var result = Assert.IsType<OkObjectResult>(await controller.List(search:"آزمایشی"));
+        var json = JsonSerializer.Serialize(result.Value);
+        Assert.Contains(user.Id.ToString(),json); Assert.DoesNotContain("Password",json);
+        Assert.IsType<BadRequestObjectResult>(await controller.List(page:0));
+    }
+    [Fact]
+    public async Task Settings_are_persisted_and_audited_but_self_disable_is_rejected() {
+        var user = await Seed(); var actor = Guid.NewGuid(); await using var db = Db();
+        var controller = new AdminUsersController(db,Jwt()) { ControllerContext = new ControllerContext { HttpContext = Context(actor,true) } };
+        Assert.IsType<NoContentResult>(await controller.Update(user.Id,new(false,12),default));
+        var updated = await db.Users.FindAsync(user.Id); Assert.False(updated!.IsActive); Assert.Equal(12,updated.MonthlyRequestLimit);
+        Assert.Single(await db.AdminAudits.Where(a=>a.UserId==user.Id && a.ActorId==actor).ToListAsync());
+        controller.ControllerContext.HttpContext = Context(user.Id,true);
+        Assert.IsType<ConflictObjectResult>(await controller.Update(user.Id,new(false,0),default));
+        controller.ControllerContext.HttpContext = Context(actor);
+        Assert.IsType<ForbidResult>(await controller.Update(user.Id,new(true,null),default));
+    }
+    [Fact]
+    public async Task Concurrent_requests_cannot_exceed_quota() {
+        var user = await Seed(3);
+        var results = await Task.WhenAll(Enumerable.Range(0,12).Select(async _ => {
+            await using var db=Db(); var ctx=Context(user.Id);
+            await new UserQuotaMiddleware(c=>Task.CompletedTask).InvokeAsync(ctx,db);
+            return ctx.Response.StatusCode;
+        }));
+        Assert.Equal(3,results.Count(x=>x==200)); Assert.Equal(9,results.Count(x=>x==429));
+        await using var verify=Db(); Assert.Equal(3,(await verify.Users.FindAsync(user.Id))!.MonthlyRequests);
+    }
+    [Fact]
+    public async Task New_month_resets_counter_and_zero_blocks() {
+        var user=await Seed(1); await using var db=Db();
+        await db.Users.Where(u=>u.Id==user.Id).ExecuteUpdateAsync(s=>s.SetProperty(u=>u.UsageMonth,202001).SetProperty(u=>u.MonthlyRequests,99));
+        var ctx=Context(user.Id); await new UserQuotaMiddleware(c=>Task.CompletedTask).InvokeAsync(ctx,db); Assert.Equal(200,ctx.Response.StatusCode);
+        var blocked=Context(user.Id); await new UserQuotaMiddleware(c=>Task.CompletedTask).InvokeAsync(blocked,db); Assert.Equal(429,blocked.Response.StatusCode);
+        await db.Users.Where(u=>u.Id==user.Id).ExecuteUpdateAsync(s=>s.SetProperty(u=>u.MonthlyRequestLimit,0));
+        var zero=Context(user.Id); await new UserQuotaMiddleware(c=>Task.CompletedTask).InvokeAsync(zero,db); Assert.Equal(429,zero.Response.StatusCode);
+    }
+    [Fact]
+    public async Task Inactive_and_unauthenticated_tokens_never_reach_inference() {
+        var user=await Seed(active:false); await using var db=Db(); var called=false;
+        var middleware=new UserQuotaMiddleware(c=>{called=true;return Task.CompletedTask;});
+        await middleware.InvokeAsync(Context(user.Id),db); Assert.False(called);
+        var ctx=Context(user.Id);ctx.User=new ClaimsPrincipal(); await middleware.InvokeAsync(ctx,db);
+        Assert.Equal(401,ctx.Response.StatusCode);Assert.False(called);
+    }
+}

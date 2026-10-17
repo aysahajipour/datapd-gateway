@@ -71,6 +71,8 @@ public sealed class AuthService
         var email = NormalizeEmail(request.Email);
         if (email is not null)
         {
+            if (_jwt.IsAdminEmail(email))
+                throw new InvalidAuthRequestException("This email is reserved.");
             if (email.Length > 254)
                 throw new InvalidAuthRequestException("Email must be at most 254 characters.");
 

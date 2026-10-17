@@ -41,7 +41,12 @@ public sealed class ApiKeyAuthenticationMiddleware
 
         string? apiKey = null;
 
-        if (context.Request.Headers.TryGetValue("Authorization", out var authorization))
+        if (context.Request.Headers.TryGetValue("X-API-Key", out var serviceKey) &&
+            context.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) &&
+            context.Request.Headers.Authorization.ToString().Count(c => c == '.') == 2)
+            apiKey = serviceKey.FirstOrDefault();
+
+        if (string.IsNullOrWhiteSpace(apiKey) && context.Request.Headers.TryGetValue("Authorization", out var authorization))
         {
             var value = authorization.FirstOrDefault();
             if (!string.IsNullOrWhiteSpace(value) &&

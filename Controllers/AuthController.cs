@@ -536,7 +536,7 @@ public sealed class AuthController : ControllerBase
             ? DateTimeOffset.FromUnixTimeSeconds(expSeconds).UtcDateTime
             : null;
 
-        return Ok(new { userId, expiresAtUtc });
+        return Ok(new { userId, expiresAtUtc, isAdmin = User.IsInRole(DataPdAI.Gateway.Configuration.SecurityOptions.AdminRole) });
     }
 
     /// <summary>
