@@ -20,6 +20,9 @@ class LibraryTests(unittest.TestCase):
   for q in ['مشتق','derivative','اشتقاق','dérivée','미분','derivada','导数']:
    with self.subTest(query=q):self.assertEqual(self.lib.search(q)['status'],'found')
  def test_unknown_topic_abstains(self):self.assertEqual(self.lib.search('quantum chromodynamics')['status'],'no_results')
+ def test_exact_bootstrap_topic_does_not_mix_proportion_comparison(self):
+  sources=self.lib.search('bootstrap confidence interval')['sources']
+  self.assertEqual(len(sources),1);self.assertEqual(sources[0]['section'],'Confidence intervals with bootstrapping');self.assertIn('sampling with replacement',sources[0]['excerpt'])
  def test_bounded_invalid_inputs(self):
   for q in [None,[],{},'', 'a'*301]:self.assertEqual(self.lib.search(q)['status'],'needs_clarification')
  def test_fts_and_sql_injection_remains_data(self):
