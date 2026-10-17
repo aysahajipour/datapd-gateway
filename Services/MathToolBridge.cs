@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DataPdAI.Gateway.Models;
 
 namespace DataPdAI.Gateway.Services;
@@ -9,7 +10,7 @@ public sealed class MathToolBridge(HttpClient http, IConfiguration configuration
 {
     public bool Enabled => configuration.GetValue<bool>("Math:Enabled");
     public const string Name = "calculate_math";
-    public const string Instructions = "For arithmetic, algebra, calculus, matrix or statistics calculations use calculate_math instead of mental calculation or web search. " +
+    public const string Instructions = "For arithmetic, algebra, calculus, matrix or statistics calculations use calculate_math instead of mental calculation or web search. For multi-part problems, call one operation at a time, read its result, then call the next needed operation. Up to four calls are allowed. Do not repeat an identical call; reuse previous exact results. Complete every requested part before giving the final explanation, or explicitly say which part remains. " +
         "Translate the user's problem faithfully into the supported structured operation; do not invent missing data. Variables are real and angles radians. " +
         "Use explicit multiplication, e.g. 2*x; sqrt, sin, cos, tan, exp, log, Abs, pi and E are supported. Never pass Python code. " +
         "For a calculation not supported by the tool, explain the limitation or ask for missing information. " +
@@ -41,7 +42,25 @@ public sealed class MathToolBridge(HttpClient http, IConfiguration configuration
     }
 
     public sealed record Call(string Id, string Arguments);
-    public static Call? Parse(string body)
+    public static string CanonicalArguments(string arguments)
+    {
+        try {
+            using var json=JsonDocument.Parse(arguments);
+            return JsonSerializer.Serialize(json.RootElement.EnumerateObject().OrderBy(p=>p.Name,StringComparer.Ordinal).ToDictionary(p=>p.Name,p=>p.Value));
+        } catch(Exception e) when(e is JsonException or InvalidOperationException) {return arguments.Trim();}
+    }
+    public JsonElement ContinuationTool()
+    {
+        var tool=JsonNode.Parse(WithMathTool(JsonSerializer.SerializeToElement(Array.Empty<object>()))[0].GetRawText())!;
+        tool["function"]!["name"]="math_next_step";
+        tool["function"]!["description"]="Decide the next calculation needed to fulfill the entire user request. Use the actual operation and inputs for an unfinished calculation; use operation finish with empty expression only when all requested calculations already have tool results or cannot be performed. Never promise a calculation instead of requesting it.";
+        var schema=tool["function"]!["parameters"]!;
+        schema["properties"]!["operation"]!["enum"]!.AsArray().Add("finish");
+        schema["required"]=JsonSerializer.SerializeToNode(new[]{"operation","expression"});
+        return JsonSerializer.SerializeToElement(new[]{tool});
+    }
+
+    public static Call? Parse(string body,string name=Name)
     {
         try {
             using var doc=JsonDocument.Parse(body);
@@ -49,7 +68,7 @@ public sealed class MathToolBridge(HttpClient http, IConfiguration configuration
             if(message.TryGetProperty("tool_calls",out var calls) && calls.ValueKind==JsonValueKind.Array) {
                 foreach(var call in calls.EnumerateArray()) {
                     var fn=call.GetProperty("function");
-                    if(fn.GetProperty("name").GetString()==Name)
+                    if(fn.GetProperty("name").GetString()==name)
                         return new Call(call.TryGetProperty("id",out var id)?id.GetString()??"math_call":"math_call",fn.GetProperty("arguments").GetString()??"{}");
                 }
             }
@@ -58,7 +77,7 @@ public sealed class MathToolBridge(HttpClient http, IConfiguration configuration
                 if(start>=0 && end>start) {
                     using var embedded=JsonDocument.Parse(text[(start+11)..end]);
                     var root=embedded.RootElement;
-                    if(root.GetProperty("name").GetString()==Name) {
+                    if(root.GetProperty("name").GetString()==name) {
                         var args=root.GetProperty("arguments");
                         return new Call("math_"+Guid.NewGuid().ToString("N"),args.ValueKind==JsonValueKind.String?args.GetString()??"{}":args.GetRawText());
                     }

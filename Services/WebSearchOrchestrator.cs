@@ -98,17 +98,7 @@ public sealed class WebSearchOrchestrator : IWebSearchOrchestrator
         var mathCall = math?.Enabled == true ? MathToolBridge.Parse(decisionBody) : null;
         if (mathCall != null)
         {
-            var result = await math!.Calculate(mathCall, cancellationToken);
-            MathToolBridge.AppendResult(request, mathCall, result);
-            request.Tools = null;
-            request.ToolChoice = null;
-            request.Stream = originalStream;
-            SetStreamingState(httpContext, originalStream);
-            await RebuildRequestBodyAsync(httpContext, request);
-            var finalMathResponse = await _gatewayService.ForwardAsync(httpContext, cancellationToken);
-            using var resultDocument = JsonDocument.Parse(result);
-            finalMathResponse.Headers.TryAddWithoutValidation("X-Math-Status", resultDocument.RootElement.GetProperty("status").GetString());
-            return finalMathResponse;
+            return await ExecuteMathAsync(request,httpContext,math!,mathCall,originalStream,cancellationToken);
         }
 
         var toolCall = ParseToolCall(decisionBody);
@@ -229,6 +219,62 @@ public sealed class WebSearchOrchestrator : IWebSearchOrchestrator
         return await SanitizeWebSearchResponse(
             finalResponse,
             originalStream);
+    }
+
+    private async Task<HttpResponseMessage> ExecuteMathAsync(OpenAIChatRequest request,HttpContext context,MathToolBridge math,MathToolBridge.Call call,bool originalStream,CancellationToken cancellationToken)
+    {
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(90));
+        var ct=deadline.Token;var steps=new List<MathTrace.Step>();var seen=new HashSet<string>();
+        var stop="complete";string status="unknown";
+        HttpResponseMessage? final=null;
+        for(var i=0;i<MathTrace.MaxSteps;i++) {
+            ct.ThrowIfCancellationRequested();
+            if(!seen.Add(MathToolBridge.CanonicalArguments(call.Arguments))) {stop="repeated_call";break;}
+            var started=System.Diagnostics.Stopwatch.StartNew();
+            var result=await math.Calculate(call,ct);
+            using var output=JsonDocument.Parse(result);
+            JsonElement input;
+            try {using var doc=JsonDocument.Parse(call.Arguments);input=doc.RootElement.Clone();}
+            catch(JsonException) {input=JsonSerializer.SerializeToElement(new {invalidArguments=true});}
+            steps.Add(new(steps.Count+1,input,output.RootElement.Clone(),started.ElapsedMilliseconds));
+            status=output.RootElement.GetProperty("status").GetString()??"error";
+            MathToolBridge.AppendResult(request,call,result);
+            if(status!="exact" && status!="approximate") {stop="tool_stopped";break;}
+            request.Messages.Add(new OpenAIChatMessage {Role="system",Content=
+                "This is an intermediate calculation checkpoint, not necessarily the final answer. Re-read the user's entire request. " +
+                $"{steps.Count} of at most {MathTrace.MaxSteps} calculation calls have been executed. " +
+                "If ANY requested calculation is still missing a tool result, use math_next_step NOW with the next operation, using the exact previous result as its input where needed. " +
+                "Do not just describe or promise the next calculation. Do not compute a missing operation mentally. " +
+                "Only write a final answer when all requested calculations have tool results or explicitly cannot be performed. Keep the selected conversation language for the final explanation."});
+            request.Stream=false;
+            request.Tools=math.ContinuationTool();
+            request.ToolChoice=JsonSerializer.SerializeToElement(new {type="function",function=new {name="math_next_step"}});
+            SetStreamingState(context,false);await RebuildRequestBodyAsync(context,request);
+            using var next=await _gatewayService.ForwardAsync(context,ct);
+            if(!next.IsSuccessStatusCode) return await CloneResponseAsync(next,ct);
+            var body=await next.Content.ReadAsStringAsync(ct);
+            var nextCall=MathToolBridge.Parse(body,"math_next_step");
+            if(nextCall==null) {stop="invalid_plan";break;}
+            try {
+                var plan=System.Text.Json.Nodes.JsonNode.Parse(nextCall.Arguments)!.AsObject();
+                var action=plan["operation"]?.GetValue<string>();
+                if(action=="finish") break;
+                if(steps.Count==MathTrace.MaxSteps) {stop="step_limit";break;}
+                if(string.IsNullOrEmpty(action)) {stop="invalid_plan";break;}
+                call=new MathToolBridge.Call(nextCall.Id,plan.ToJsonString());
+            } catch(Exception e) when(e is JsonException or InvalidOperationException) {stop="invalid_plan";break;}
+
+        }
+        if(final==null) {
+            request.Messages.Add(new OpenAIChatMessage {Role="system",Content="Calculation phase ended: "+stop+". No more tool calls are allowed. Explain only completed results and explicitly identify any unfinished requested calculation. Do not invent remaining results. Preserve the conversation language."});
+            request.Tools=null;request.ToolChoice=null;request.Stream=originalStream;
+            SetStreamingState(context,originalStream);await RebuildRequestBodyAsync(context,request);
+            final=await _gatewayService.ForwardAsync(context,ct);
+        }
+        final.Headers.TryAddWithoutValidation("X-Math-Status",status);
+        var config=_services.GetRequiredService<IConfiguration>();
+        return await MathTrace.Attach(final,MathTrace.Sign(context,config,steps,stop),ct);
     }
 
     private static async Task<HttpResponseMessage> SanitizeWebSearchResponse(

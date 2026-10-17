@@ -9,6 +9,16 @@ namespace DataPdAI.Gateway.Tests;
 public class MathToolTests
 {
     [Fact]
+    public void ContinuationRequiresOperationAndExpressionAndSupportsFinishing()
+    {
+        var bridge=new MathToolBridge(new HttpClient(),new ConfigurationBuilder().Build());
+        var tool=bridge.ContinuationTool()[0].GetProperty("function");
+        Assert.Equal("math_next_step",tool.GetProperty("name").GetString());
+        Assert.Equal(new[]{"operation","expression"},tool.GetProperty("parameters").GetProperty("required").EnumerateArray().Select(x=>x.GetString()));
+        Assert.Contains("finish",tool.GetProperty("parameters").GetProperty("properties").GetProperty("operation").GetProperty("enum").EnumerateArray().Select(x=>x.GetString()));
+        Assert.Equal(MathToolBridge.CanonicalArguments("{\"expression\":\"x\",\"operation\":\"calculate\"}"),MathToolBridge.CanonicalArguments("{ \"operation\": \"calculate\", \"expression\": \"x\" }"));
+    }
+    [Fact]
     public void FinalExplanationUsesLastBffLanguageMarkerAfterToolResult()
     {
         var request=new OpenAIChatRequest {Messages=new(){new(){Role="user",Content="[Response language: English] earlier text\n[Response language: Arabic]"}}};
