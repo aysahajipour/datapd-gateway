@@ -341,6 +341,7 @@ webSearchOptions.Validate();
 
 builder.Services.AddScoped<IWebSearchAugmenter, WebSearchAugmenter>();
 builder.Services.AddScoped<IWebSearchOrchestrator, WebSearchOrchestrator>();
+builder.Services.AddHttpClient<MathToolBridge>();
 
 if (webSearchOptions.Enabled)
 {

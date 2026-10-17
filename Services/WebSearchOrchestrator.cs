@@ -52,6 +52,12 @@ public sealed class WebSearchOrchestrator : IWebSearchOrchestrator
          */
         request.Stream = false;
         request.Tools = BuildWebSearchTool();
+        var math = _services.GetService<MathToolBridge>();
+        if (math?.Enabled == true)
+        {
+            request.Tools = math.WithMathTool(request.Tools.Value);
+            request.Messages.Insert(0, new OpenAIChatMessage { Role = "system", Content = MathToolBridge.Instructions });
+        }
 
         var freshnessRequired = HasExplicitFreshnessRequest(request);
 
@@ -88,6 +94,22 @@ public sealed class WebSearchOrchestrator : IWebSearchOrchestrator
 
         var decisionBody = await decisionResponse.Content.ReadAsStringAsync(
             cancellationToken);
+
+        var mathCall = math?.Enabled == true ? MathToolBridge.Parse(decisionBody) : null;
+        if (mathCall != null)
+        {
+            var result = await math!.Calculate(mathCall, cancellationToken);
+            MathToolBridge.AppendResult(request, mathCall, result);
+            request.Tools = null;
+            request.ToolChoice = null;
+            request.Stream = originalStream;
+            SetStreamingState(httpContext, originalStream);
+            await RebuildRequestBodyAsync(httpContext, request);
+            var finalMathResponse = await _gatewayService.ForwardAsync(httpContext, cancellationToken);
+            using var resultDocument = JsonDocument.Parse(result);
+            finalMathResponse.Headers.TryAddWithoutValidation("X-Math-Status", resultDocument.RootElement.GetProperty("status").GetString());
+            return finalMathResponse;
+        }
 
         var toolCall = ParseToolCall(decisionBody);
 
