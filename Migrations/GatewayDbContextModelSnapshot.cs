@@ -22,6 +22,38 @@ namespace DataPdAI.Gateway.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.AdminAuditEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("Limit")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("PreviousActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("PreviousLimit")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AdminAudits");
+                });
+
             modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.ApiKeyEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -388,6 +420,12 @@ namespace DataPdAI.Gateway.Migrations
                     b.Property<DateTime?>("LastLogin")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int?>("MonthlyRequestLimit")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MonthlyRequests")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -413,6 +451,12 @@ namespace DataPdAI.Gateway.Migrations
 
                     b.Property<DateTime?>("PhoneVerifiedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("TotalRequests")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("UsageMonth")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 

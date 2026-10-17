@@ -2,6 +2,10 @@ namespace DataPdAI.Gateway.Persistence.Entities;
 
 public sealed class UserEntity
 {
+    public int? MonthlyRequestLimit { get; set; }
+    public int UsageMonth { get; set; }
+    public int MonthlyRequests { get; set; }
+    public long TotalRequests { get; set; }
     public Guid Id { get; set; }
 
     /// <summary>

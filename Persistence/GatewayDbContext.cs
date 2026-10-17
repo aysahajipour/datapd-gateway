@@ -7,6 +7,7 @@ namespace DataPdAI.Gateway.Persistence;
 
 public sealed class GatewayDbContext : DbContext
 {
+    public DbSet<AdminAuditEntity> AdminAudits => Set<AdminAuditEntity>();
     public GatewayDbContext(
         DbContextOptions<GatewayDbContext> options)
         : base(options)

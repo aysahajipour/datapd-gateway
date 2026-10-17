@@ -12,6 +12,17 @@ namespace DataPdAI.Gateway.Tests;
 public sealed class ApiKeyAuthenticationMiddlewareTests
 {
     [Fact]
+    public async Task User_jwt_and_service_key_are_both_preserved()
+    {
+        var context = CreateContext("/v1/chat/completions", "Bearer user.jwt.signature",
+            new FakeApiKeyStore(new ApiKey { Name = "chatbot", Enabled = true }));
+        context.Request.Headers["X-API-Key"] = "valid-key";
+        var ran = false;
+        await CreateMiddleware(_ => {ran = true; return Task.CompletedTask;}).InvokeAsync(context);
+        Assert.True(ran);
+        Assert.Equal("Bearer user.jwt.signature",context.Request.Headers.Authorization.ToString());
+    }
+    [Fact]
     public async Task MissingApiKey_OnInference_Returns401()
     {
         var context = CreateContext("/v1/chat/completions");

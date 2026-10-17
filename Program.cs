@@ -183,6 +183,22 @@ builder.Services
             },
             OnTokenValidated = async context =>
             {
+                var idClaim = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                var accounts = context.HttpContext.RequestServices.GetRequiredService<GatewayDbContext>();
+                var account = Guid.TryParse(idClaim, out var accountId)
+                    ? await accounts.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == accountId && u.IsActive, context.HttpContext.RequestAborted)
+                    : null;
+                if (account is null)
+                {
+                    context.Fail("Account is inactive or missing.");
+                    return;
+                }
+                if (context.Principal!.IsInRole(SecurityOptions.AdminRole) &&
+                    !context.HttpContext.RequestServices.GetRequiredService<JwtService>().IsAdminEmail(account.Email))
+                {
+                    context.Fail("Administrative access has changed; sign in again.");
+                    return;
+                }
                 var jti = context.Principal?.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Jti)?.Value
                     ?? context.Principal?.FindFirst("jti")?.Value;
                 if (string.IsNullOrWhiteSpace(jti))
@@ -577,6 +593,8 @@ app.UseAuthentication();
 
 app.UseAuthorization();
 
+app.UseMiddleware<UserQuotaMiddleware>();
+
 app.MapControllers();
 
 var enableMetrics = builder.Configuration.GetValue("Gateway:EnableMetrics", false);
@@ -588,3 +606,5 @@ if (enableMetrics)
 }
 
 app.Run();
+
+public partial class Program { }
