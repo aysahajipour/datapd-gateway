@@ -65,7 +65,7 @@ public sealed class JwtService
                 user.PhoneVerified ? "true" : "false"));
         }
 
-        if (IsAdminEmail(user.Email))
+        if (IsAdminUser(user))
         {
             claims.Add(new Claim(
                 ClaimTypes.Role,
@@ -132,4 +132,8 @@ public sealed class JwtService
                 trimmed,
                 StringComparison.OrdinalIgnoreCase));
     }
+
+    public bool IsAdminUser(UserEntity user) => IsAdminEmail(user.Email) ||
+        (_configuration.GetSection("Security:AdminUserIds").Get<string[]>() ?? Array.Empty<string>())
+        .Any(id => Guid.TryParse(id, out var parsed) && parsed == user.Id);
 }

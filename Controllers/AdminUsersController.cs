@@ -39,7 +39,7 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
         return Ok(new { total, page, pageSize, month = CurrentMonth, items = users.Select(u => new {
             u.Id, u.Name, u.Email, phone = u.NormalizedPhone, u.IsActive, u.CreatedAt, u.LastLogin,
             u.MonthlyRequestLimit, monthlyRequests = u.UsageMonth == CurrentMonth ? u.MonthlyRequests : 0,
-            u.TotalRequests, isAdmin = jwt.IsAdminEmail(u.Email)
+            u.TotalRequests, isAdmin = jwt.IsAdminUser(u)
         }) });
     }
 
@@ -69,7 +69,7 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
             return BadRequest(new { message = "Invalid account settings." });
         var user = await db.Users.FindAsync(new object[] { id }, cancellationToken);
         if (user is null) return NotFound();
-        if (!request.IsActive.Value && (id == actor || jwt.IsAdminEmail(user.Email)))
+        if (!request.IsActive.Value && (id == actor || jwt.IsAdminUser(user)))
             return Conflict(new { message = "Administrative accounts cannot be disabled here." });
         db.AdminAudits.Add(new AdminAuditEntity {
             ActorId = actor, UserId = id, PreviousActive = user.IsActive, Active = request.IsActive.Value,

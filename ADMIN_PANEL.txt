@@ -28,11 +28,11 @@ Authentication
   Existing admin tokens are rejected if their stored email loses admin eligibility.
   Disabling self or an administrative account via this panel is rejected.
   Registration cannot claim a reserved administrator email.
-  Administrator configuration still uses Security:AdminEmails (or the existing
-  system account). Provision only a trusted, already verified account through the
+  Administrator configuration supports Security:AdminUserIds for verified phone
+  accounts, in addition to Security:AdminEmails and the existing system account. Provision only a trusted, already verified account through the
   controlled server configuration. Never put passwords or signing keys in Git.
 
-Rollout (not executed on production by this change)
+Rollout (executed and verified on 2026-10-17)
   1. Back up the Gateway database and record current Gateway/frontend image tags.
   2. Apply deploy/admin-panel-migration.sql to the Gateway PostgreSQL database
      with the deployment operator's normal secret-managed connection. This script
@@ -42,7 +42,7 @@ Rollout (not executed on production by this change)
   3. Build and deploy Gateway from codex/admin-panel, then the matching frontend.
      Deploy Gateway first: old BFF versions do not forward the user JWT for quotas.
      Do not activate quota promises until both versions have been deployed.
-  4. Sign in with an existing configured admin account and visit /admin.html.
+  4. Sign in with an existing configured admin account and visit /admin/.
      Verify normal user gets 403, inactive token gets 401, and cap=0 gives 429 for
      signed-in chat. Verify login, history and a real streamed model reply.
   5. Check request counters and one AdminAudits record after an account change.
@@ -51,10 +51,16 @@ Rollout (not executed on production by this change)
   enforce new quotas or account-state checks; do not claim enforcement after rollback.
 
 Validation
-  Frontend: 275 tests passed; npm run build passed.
+  Frontend: 273 tests passed after extracting the admin UI; admin: 6 tests passed.
+  Targeted Gateway security/admin suite: 41 tests passed.
   Gateway: 200 tests, 165 passed, 35 existing WebSearchTests failures remain.
   Eight added tests cover PostgreSQL migrations, concurrent quota admission,
   month rollover, access control, disabled sessions, persistence/audit and
   combined JWT + service-key handling. Existing related tests also pass.
   Browser review used synthetic users, not production customer data, at desktop
-  and mobile widths. No production deployment or database mutation was performed.
+  and mobile widths. Production deployment completed: 19 HTTPS smoke checks passed, including real
+  inference, streaming, account-state enforcement and quotas. Backup restored
+  successfully into an isolated temporary database and that test database removed.
+  Canonical server deployment: /home/vitmeet/releases/admin-panel-20261017/compose.json.
+  The earlier vitmeet-stack/deploy/versions.env is historical; use the new release
+  compose file for these three services. Secrets remain on the server only.

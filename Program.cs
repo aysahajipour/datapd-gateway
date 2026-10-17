@@ -194,7 +194,7 @@ builder.Services
                     return;
                 }
                 if (context.Principal!.IsInRole(SecurityOptions.AdminRole) &&
-                    !context.HttpContext.RequestServices.GetRequiredService<JwtService>().IsAdminEmail(account.Email))
+                    !context.HttpContext.RequestServices.GetRequiredService<JwtService>().IsAdminUser(account))
                 {
                     context.Fail("Administrative access has changed; sign in again.");
                     return;

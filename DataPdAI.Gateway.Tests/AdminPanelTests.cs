@@ -53,6 +53,7 @@ public sealed class AdminPanelTests : IAsyncLifetime
     public async Task Http_pipeline_enforces_admin_role_and_disabled_sessions()
     {
         var ordinary = await Seed();
+        var phoneAdmin = await Seed();
         var admin = await Seed();
         await using (var db = Db()) {
             await db.Users.Where(u=>u.Id==admin.Id).ExecuteUpdateAsync(s=>s.SetProperty(u=>u.Email,SecurityOptions.SystemAdminEmail));
@@ -60,6 +61,7 @@ public sealed class AdminPanelTests : IAsyncLifetime
         }
         var config = new Dictionary<string,string?> {
             ["Jwt:Key"]="admin-tests-only-key-not-used-outside-tests-12345",
+            ["Security:AdminUserIds:0"]=phoneAdmin.Id.ToString(),
             ["Jwt:Issuer"]="DataPdAI.Gateway", ["Jwt:Audience"]="DataPdAI.Gateway",
             ["ConnectionStrings:GatewayDatabase"]=postgres.GetConnectionString(),
             ["RateLimit:Enabled"]="false", ["ApiKey:Enabled"]="false",
@@ -71,6 +73,9 @@ public sealed class AdminPanelTests : IAsyncLifetime
         });
         using var client=factory.CreateClient();
         Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync("/api/admin/users")).StatusCode);
+        var phoneJwt = new JwtService(new ConfigurationBuilder().AddInMemoryCollection(config).Build());
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",phoneJwt.GenerateToken(phoneAdmin));
+        Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/admin/users")).StatusCode);
         client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Jwt().GenerateToken(ordinary));
         Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync("/api/admin/users")).StatusCode);
         Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/auth/session")).StatusCode);
