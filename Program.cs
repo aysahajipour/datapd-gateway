@@ -253,6 +253,13 @@ builder.Services.AddHttpClient("NodeClient", client =>
     client.Timeout = TimeSpan.FromSeconds(Math.Clamp(healthTimeout, 5, 30));
 });
 
+builder.Services.AddHttpClient("MathEngine", client =>
+{
+    var baseUrl = builder.Configuration["Math:BaseUrl"] ?? "http://vitmeet-math:8080";
+    client.BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
+
 builder.Services.AddHttpClient<IRequestProxy, RequestProxy>(
     client =>
     {
