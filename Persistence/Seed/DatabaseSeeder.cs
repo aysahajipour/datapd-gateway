@@ -49,6 +49,18 @@ public static class DatabaseSeeder
 
         if (!string.IsNullOrWhiteSpace(defaultModel))
         {
+            // A model swap must leave exactly one routable model for this node.
+            // Otherwise NodeManager may pick an older active row and reject the
+            // model that vLLM is actually serving.
+            var nodeModels = await context.Models
+                .Where(x => x.GpuNodeId == gpuNode.Id)
+                .ToListAsync();
+            foreach (var existing in nodeModels)
+                existing.IsActive = string.Equals(
+                    existing.Name,
+                    defaultModel,
+                    StringComparison.OrdinalIgnoreCase);
+
             var model = await context.Models
                 .FirstOrDefaultAsync(x => x.Name == defaultModel);
 
