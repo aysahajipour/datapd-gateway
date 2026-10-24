@@ -90,6 +90,11 @@ public sealed class AdminPanelTests : IAsyncLifetime
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Jwt().GenerateToken(ordinary));
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/admin/users")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/auth/session")).StatusCode);
+        // Existing, valid phone sessions receive a database promotion without re-login.
+        await using (var db = Db()) await db.Users.Where(u => u.Id == ordinary.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.IsAdmin, true));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/admin/users")).StatusCode);
+        await using (var db = Db()) await db.Users.Where(u => u.Id == ordinary.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.IsAdmin, false));
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/admin/users")).StatusCode);
         await using (var db = Db()) await db.Users.Where(u => u.Id == ordinary.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.IsActive, false));
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/session")).StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Jwt().GenerateToken(admin));

@@ -202,14 +202,21 @@ builder.Services
                 var jti = context.Principal?.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Jti)?.Value
                     ?? context.Principal?.FindFirst("jti")?.Value;
                 if (string.IsNullOrWhiteSpace(jti))
-                    return;
+                    jti = null;
 
                 var revocation = context.HttpContext.RequestServices
                     .GetRequiredService<ITokenRevocationService>();
-                if (await revocation.IsRevokedAsync(jti, context.HttpContext.RequestAborted))
+                if (jti is not null && await revocation.IsRevokedAsync(jti, context.HttpContext.RequestAborted))
                 {
                     context.Fail("Token has been revoked.");
+                    return;
                 }
+                // A valid existing session picks up an administrative promotion from
+                // the database. Never trust a client-stored flag or require a new JWT.
+                if (!context.Principal!.IsInRole(SecurityOptions.AdminRole) &&
+                    context.HttpContext.RequestServices.GetRequiredService<JwtService>().IsAdminUser(account) &&
+                    context.Principal.Identity is System.Security.Claims.ClaimsIdentity identity)
+                    identity.AddClaim(new System.Security.Claims.Claim(identity.RoleClaimType, SecurityOptions.AdminRole));
             }
         };
     })
