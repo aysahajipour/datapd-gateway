@@ -119,6 +119,29 @@ public sealed class AdminPanelTests : IAsyncLifetime
         Assert.IsType<BadRequestObjectResult>(await controller.List(page: 0));
     }
     [Fact]
+    public async Task Phone_search_normalizes_formats_without_breaking_filters_or_text_search()
+    {
+        var user = await Seed(); await using var db = Db();
+        await db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(s => s
+            .SetProperty(u => u.NormalizedPhone, "9352505353")
+            .SetProperty(u => u.IsAdmin, true)
+            .SetProperty(u => u.Email, "search935@example.invalid"));
+        var controller = new AdminUsersController(db, Jwt());
+        foreach (var search in new[] { "09352505353", "9352505353", "+989352505353", "00989352505353",
+            "۰۹۳۵۲۵۰۵۳۵۳", "٠٩٣٥٢٥٠٥٣٥٣", "(+98) 935-250-5353", "93525", "search935@example.invalid", "آزمایشی" })
+        {
+            var result = Assert.IsType<OkObjectResult>(await controller.List(search: search, active: true, admin: true));
+            Assert.Contains(user.Id.ToString(), JsonSerializer.Serialize(result.Value));
+        }
+        foreach (var search in new[] { "09111111111", "abc09352505353", "---" })
+        {
+            var result = Assert.IsType<OkObjectResult>(await controller.List(search: search));
+            Assert.DoesNotContain(user.Id.ToString(), JsonSerializer.Serialize(result.Value));
+        }
+        var filtered = Assert.IsType<OkObjectResult>(await controller.List(search: "09352505353", admin: false));
+        Assert.DoesNotContain(user.Id.ToString(), JsonSerializer.Serialize(filtered.Value));
+    }
+    [Fact]
     public async Task Settings_are_persisted_and_audited_but_self_disable_is_rejected()
     {
         var user = await Seed(); var actor = Guid.NewGuid(); await using var db = Db();

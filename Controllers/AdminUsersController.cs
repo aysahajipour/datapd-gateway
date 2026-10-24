@@ -4,6 +4,7 @@ using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Persistence;
 using DataPdAI.Gateway.Persistence.Entities;
 using DataPdAI.Gateway.Services;
+using DataPdAI.Gateway.Services.Sms;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -28,9 +29,10 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.Trim().ToLower();
+            var phoneTerm = NormalizePhoneSearch(term);
             query = query.Where(u => u.Name.ToLower().Contains(term) ||
                 (u.Email != null && u.Email.ToLower().Contains(term)) ||
-                (u.NormalizedPhone != null && u.NormalizedPhone.Contains(term)));
+                (u.NormalizedPhone != null && u.NormalizedPhone.Contains(phoneTerm)));
         }
         if (active.HasValue) query = query.Where(u => u.IsActive == active.Value);
         if (admin.HasValue) query = query.Where(u => u.IsAdmin == admin.Value);
@@ -58,6 +60,18 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
                 isAdmin = jwt.IsAdminUser(u)
             })
         });
+    }
+
+    private static string NormalizePhoneSearch(string term)
+    {
+        // Keep name/email searches intact; only normalize phone-shaped input.
+        if (!term.All(c => char.IsDigit(c) || char.IsWhiteSpace(c) || c is '+' or '-' or '(' or ')'))
+            return term;
+        var digits = new string(term.Where(char.IsDigit)
+            .Select(c => (char)('0' + (int)char.GetNumericValue(c))).ToArray());
+        if (digits.Length == 0) return term;
+        if (digits.StartsWith("0098", StringComparison.Ordinal)) digits = digits[2..];
+        return SmsIrMobileNormalizer.TryNormalize(digits, out var normalized) ? normalized : digits;
     }
 
     [HttpGet("summary")]
