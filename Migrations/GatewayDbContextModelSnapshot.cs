@@ -34,6 +34,9 @@ namespace DataPdAI.Gateway.Migrations
                     b.Property<Guid>("ActorId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("Admin")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -41,6 +44,9 @@ namespace DataPdAI.Gateway.Migrations
                         .HasColumnType("integer");
 
                     b.Property<bool>("PreviousActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("PreviousAdmin")
                         .HasColumnType("boolean");
 
                     b.Property<int?>("PreviousLimit")
@@ -417,6 +423,11 @@ namespace DataPdAI.Gateway.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsAdmin")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<DateTime?>("LastLogin")
                         .HasColumnType("timestamp with time zone");
 
@@ -470,6 +481,8 @@ namespace DataPdAI.Gateway.Migrations
                         .HasFilter("\"GoogleSubjectId\" IS NOT NULL");
 
                     b.HasIndex("IsActive");
+
+                    b.HasIndex("IsAdmin");
 
                     b.HasIndex("NormalizedPhone")
                         .IsUnique()

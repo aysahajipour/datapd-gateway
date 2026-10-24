@@ -45,6 +45,10 @@ public sealed class UserConfiguration
         builder.Property(x => x.IsActive)
             .IsRequired();
 
+        builder.Property(x => x.IsAdmin)
+            .IsRequired()
+            .HasDefaultValue(false);
+
         builder.Property(x => x.GoogleSubjectId)
             .HasMaxLength(255);
 
@@ -62,5 +66,7 @@ public sealed class UserConfiguration
             .HasFilter(GatewayIndexFilters.NotNull("NormalizedPhone"));
 
         builder.HasIndex(x => x.IsActive);
+
+        builder.HasIndex(x => x.IsAdmin);
     }
 }

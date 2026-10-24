@@ -19,7 +19,7 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
     public static int CurrentMonth => DateTime.UtcNow.Year * 100 + DateTime.UtcNow.Month;
 
     [HttpGet]
-    public async Task<IActionResult> List(string? search = null, bool? active = null,
+    public async Task<IActionResult> List(string? search = null, bool? active = null, bool? admin = null,
         int page = 1, int pageSize = 20, CancellationToken cancellationToken = default)
     {
         if (page < 1 || page > 100000 || pageSize < 1 || pageSize > 100 || search?.Length > 100)
@@ -33,23 +33,42 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
                 (u.NormalizedPhone != null && u.NormalizedPhone.Contains(term)));
         }
         if (active.HasValue) query = query.Where(u => u.IsActive == active.Value);
+        if (admin.HasValue) query = query.Where(u => u.IsAdmin == admin.Value);
         var total = await query.CountAsync(cancellationToken);
         var users = await query.OrderByDescending(u => u.CreatedAt).ThenBy(u => u.Id)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
-        return Ok(new { total, page, pageSize, month = CurrentMonth, items = users.Select(u => new {
-            u.Id, u.Name, u.Email, phone = u.NormalizedPhone, u.IsActive, u.CreatedAt, u.LastLogin,
-            u.MonthlyRequestLimit, monthlyRequests = u.UsageMonth == CurrentMonth ? u.MonthlyRequests : 0,
-            u.TotalRequests, isAdmin = jwt.IsAdminUser(u)
-        }) });
+        return Ok(new
+        {
+            total,
+            page,
+            pageSize,
+            month = CurrentMonth,
+            items = users.Select(u => new
+            {
+                u.Id,
+                u.Name,
+                u.Email,
+                phone = u.NormalizedPhone,
+                u.IsActive,
+                u.CreatedAt,
+                u.LastLogin,
+                u.MonthlyRequestLimit,
+                monthlyRequests = u.UsageMonth == CurrentMonth ? u.MonthlyRequests : 0,
+                u.TotalRequests,
+                isAdmin = jwt.IsAdminUser(u)
+            })
+        });
     }
 
     [HttpGet("summary")]
     public async Task<IActionResult> Summary(CancellationToken cancellationToken)
     {
         var month = CurrentMonth;
-        return Ok(new {
+        return Ok(new
+        {
             total = await db.Users.CountAsync(cancellationToken),
             active = await db.Users.CountAsync(u => u.IsActive, cancellationToken),
+            admins = await db.Users.CountAsync(u => u.IsAdmin, cancellationToken),
             monthlyRequests = await db.Users.Where(u => u.UsageMonth == month)
                 .SumAsync(u => (long)u.MonthlyRequests, cancellationToken),
             month
@@ -58,25 +77,38 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
 
     public sealed record UpdateUserRequest(
         [Required] bool? IsActive,
-        [Range(0, 1000000)] int? MonthlyRequestLimit);
+        [Range(0, 1000000)] int? MonthlyRequestLimit,
+        [Required] bool? IsAdmin);
 
     [HttpPut("{id:guid}")]
     public async Task<IActionResult> Update(Guid id, UpdateUserRequest request, CancellationToken cancellationToken)
     {
         if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return Unauthorized();
         if (!User.IsInRole(SecurityOptions.AdminRole)) return Forbid();
-        if (!request.IsActive.HasValue || request.MonthlyRequestLimit is < 0 or > 1000000)
+        if (!request.IsActive.HasValue || !request.IsAdmin.HasValue || request.MonthlyRequestLimit is < 0 or > 1000000)
             return BadRequest(new { message = "Invalid account settings." });
         var user = await db.Users.FindAsync(new object[] { id }, cancellationToken);
         if (user is null) return NotFound();
         if (!request.IsActive.Value && (id == actor || jwt.IsAdminUser(user)))
             return Conflict(new { message = "Administrative accounts cannot be disabled here." });
-        db.AdminAudits.Add(new AdminAuditEntity {
-            ActorId = actor, UserId = id, PreviousActive = user.IsActive, Active = request.IsActive.Value,
-            PreviousLimit = user.MonthlyRequestLimit, Limit = request.MonthlyRequestLimit
+        if (!request.IsAdmin.Value && id == actor)
+            return Conflict(new { message = "Administrators cannot revoke their own access." });
+        if (!request.IsAdmin.Value && jwt.IsBootstrapAdminUser(user))
+            return Conflict(new { message = "Bootstrap administrator access is managed by deployment configuration." });
+        db.AdminAudits.Add(new AdminAuditEntity
+        {
+            ActorId = actor,
+            UserId = id,
+            PreviousActive = user.IsActive,
+            Active = request.IsActive.Value,
+            PreviousLimit = user.MonthlyRequestLimit,
+            Limit = request.MonthlyRequestLimit,
+            PreviousAdmin = user.IsAdmin,
+            Admin = request.IsAdmin.Value
         });
         user.IsActive = request.IsActive.Value;
         user.MonthlyRequestLimit = request.MonthlyRequestLimit;
+        user.IsAdmin = request.IsAdmin.Value;
         await db.SaveChangesAsync(cancellationToken);
         return NoContent();
     }

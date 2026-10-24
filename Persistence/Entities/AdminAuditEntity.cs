@@ -10,4 +10,6 @@ public sealed class AdminAuditEntity
     public bool Active { get; set; }
     public int? PreviousLimit { get; set; }
     public int? Limit { get; set; }
+    public bool PreviousAdmin { get; set; }
+    public bool Admin { get; set; }
 }

@@ -1,10 +1,12 @@
 using System.Security.Claims;
+using System.IdentityModel.Tokens.Jwt;
 using System.Text.Json;
 using DataPdAI.Gateway.Configuration;
 using DataPdAI.Gateway.Controllers;
 using DataPdAI.Gateway.Middleware;
 using DataPdAI.Gateway.Persistence;
 using DataPdAI.Gateway.Persistence.Entities;
+using DataPdAI.Gateway.Persistence.Repositories;
 using DataPdAI.Gateway.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -22,7 +24,7 @@ namespace DataPdAI.Gateway.Tests;
 
 public sealed class AdminPanelTests : IAsyncLifetime
 {
-    private sealed class Factory(Dictionary<string,string?> config) : WebApplicationFactory<Program>
+    private sealed class Factory(Dictionary<string, string?> config) : WebApplicationFactory<Program>
     {
         protected override IHost CreateHost(IHostBuilder builder)
         {
@@ -34,18 +36,21 @@ public sealed class AdminPanelTests : IAsyncLifetime
     public async Task InitializeAsync() { await postgres.StartAsync(); await using var db = Db(); await db.Database.MigrateAsync(); }
     public Task DisposeAsync() => postgres.DisposeAsync().AsTask();
     private GatewayDbContext Db() => new(new DbContextOptionsBuilder<GatewayDbContext>().UseNpgsql(postgres.GetConnectionString()).Options);
-    private static JwtService Jwt() => new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?> {
+    private static JwtService Jwt() => new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
         ["Jwt:Key"] = "admin-tests-only-key-not-used-outside-tests-12345"
     }).Build());
-    private static DefaultHttpContext Context(Guid user, bool admin = false) {
+    private static DefaultHttpContext Context(Guid user, bool admin = false)
+    {
         var ctx = new DefaultHttpContext(); ctx.Response.Body = new MemoryStream();
         ctx.User = new ClaimsPrincipal(new ClaimsIdentity(new[] {
             new Claim(ClaimTypes.NameIdentifier,user.ToString()), new Claim(ClaimTypes.Role,admin ? "Admin" : "User")
-        },"tests"));
+        }, "tests"));
         ctx.Request.Headers.Authorization = "Bearer test.user.signature";
         ctx.Request.Path = "/v1/chat/completions"; return ctx;
     }
-    private async Task<UserEntity> Seed(int? limit = null, bool active = true) {
+    private async Task<UserEntity> Seed(int? limit = null, bool active = true)
+    {
         await using var db = Db(); var user = new UserEntity { Id = Guid.NewGuid(), Name = "کاربر آزمایشی", MonthlyRequestLimit = limit, IsActive = active };
         db.Users.Add(user); await db.SaveChangesAsync(); return user;
     }
@@ -55,89 +60,137 @@ public sealed class AdminPanelTests : IAsyncLifetime
         var ordinary = await Seed();
         var phoneAdmin = await Seed();
         var admin = await Seed();
-        await using (var db = Db()) {
-            await db.Users.Where(u=>u.Id==admin.Id).ExecuteUpdateAsync(s=>s.SetProperty(u=>u.Email,SecurityOptions.SystemAdminEmail));
-            admin.Email=SecurityOptions.SystemAdminEmail;
+        await using (var db = Db())
+        {
+            await db.Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Email, SecurityOptions.SystemAdminEmail));
+            admin.Email = SecurityOptions.SystemAdminEmail;
         }
-        var config = new Dictionary<string,string?> {
-            ["Jwt:Key"]="admin-tests-only-key-not-used-outside-tests-12345",
-            ["Security:AdminUserIds:0"]=phoneAdmin.Id.ToString(),
-            ["Jwt:Issuer"]="DataPdAI.Gateway", ["Jwt:Audience"]="DataPdAI.Gateway",
-            ["ConnectionStrings:GatewayDatabase"]=postgres.GetConnectionString(),
-            ["RateLimit:Enabled"]="false", ["ApiKey:Enabled"]="false",
-            ["Otp:Enabled"]="false", ["Sms:Enabled"]="false"
+        var config = new Dictionary<string, string?>
+        {
+            ["Jwt:Key"] = "admin-tests-only-key-not-used-outside-tests-12345",
+            ["Security:AdminUserIds:0"] = phoneAdmin.Id.ToString(),
+            ["Jwt:Issuer"] = "DataPdAI.Gateway",
+            ["Jwt:Audience"] = "DataPdAI.Gateway",
+            ["ConnectionStrings:GatewayDatabase"] = postgres.GetConnectionString(),
+            ["RateLimit:Enabled"] = "false",
+            ["ApiKey:Enabled"] = "false",
+            ["Otp:Enabled"] = "false",
+            ["Sms:Enabled"] = "false"
         };
-        await using var factory = new Factory(config).WithWebHostBuilder(b => {
+        await using var factory = new Factory(config).WithWebHostBuilder(b =>
+        {
             b.UseEnvironment("Development");
-            b.ConfigureAppConfiguration((_,c)=>c.AddInMemoryCollection(config));
+            b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(config));
         });
-        using var client=factory.CreateClient();
-        Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync("/api/admin/users")).StatusCode);
+        using var client = factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/admin/users")).StatusCode);
         var phoneJwt = new JwtService(new ConfigurationBuilder().AddInMemoryCollection(config).Build());
-        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",phoneJwt.GenerateToken(phoneAdmin));
-        Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/admin/users")).StatusCode);
-        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Jwt().GenerateToken(ordinary));
-        Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync("/api/admin/users")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/auth/session")).StatusCode);
-        await using (var db = Db()) await db.Users.Where(u=>u.Id==ordinary.Id).ExecuteUpdateAsync(s=>s.SetProperty(u=>u.IsActive,false));
-        Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync("/api/auth/session")).StatusCode);
-        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Jwt().GenerateToken(admin));
-        Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/admin/users")).StatusCode);
-        await using (var db = Db()) await db.Users.Where(u=>u.Id==admin.Id).ExecuteUpdateAsync(s=>s.SetProperty(u=>u.Email,"former@example.test"));
-        Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync("/api/admin/users")).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", phoneJwt.GenerateToken(phoneAdmin));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/admin/users")).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Jwt().GenerateToken(ordinary));
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/admin/users")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/auth/session")).StatusCode);
+        await using (var db = Db()) await db.Users.Where(u => u.Id == ordinary.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.IsActive, false));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/session")).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Jwt().GenerateToken(admin));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/admin/users")).StatusCode);
+        await using (var db = Db()) await db.Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Email, "former@example.test"));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/admin/users")).StatusCode);
     }
     [Fact]
-    public void All_admin_user_actions_require_admin_role() {
-        var attribute = (AuthorizeAttribute)Attribute.GetCustomAttribute(typeof(AdminUsersController),typeof(AuthorizeAttribute))!;
-        Assert.Equal(SecurityOptions.AdminRole,attribute.Roles);
+    public void All_admin_user_actions_require_admin_role()
+    {
+        var attribute = (AuthorizeAttribute)Attribute.GetCustomAttribute(typeof(AdminUsersController), typeof(AuthorizeAttribute))!;
+        Assert.Equal(SecurityOptions.AdminRole, attribute.Roles);
     }
     [Fact]
-    public async Task Search_never_exposes_passwords_and_rejects_invalid_pages() {
+    public async Task Search_never_exposes_passwords_and_rejects_invalid_pages()
+    {
         var user = await Seed(); await using var db = Db();
-        var controller = new AdminUsersController(db,Jwt());
-        var result = Assert.IsType<OkObjectResult>(await controller.List(search:"آزمایشی"));
+        var controller = new AdminUsersController(db, Jwt());
+        var result = Assert.IsType<OkObjectResult>(await controller.List(search: "آزمایشی"));
         var json = JsonSerializer.Serialize(result.Value);
-        Assert.Contains(user.Id.ToString(),json); Assert.DoesNotContain("Password",json);
-        Assert.IsType<BadRequestObjectResult>(await controller.List(page:0));
+        Assert.Contains(user.Id.ToString(), json); Assert.DoesNotContain("Password", json);
+        Assert.IsType<BadRequestObjectResult>(await controller.List(page: 0));
     }
     [Fact]
-    public async Task Settings_are_persisted_and_audited_but_self_disable_is_rejected() {
+    public async Task Settings_are_persisted_and_audited_but_self_disable_is_rejected()
+    {
         var user = await Seed(); var actor = Guid.NewGuid(); await using var db = Db();
-        var controller = new AdminUsersController(db,Jwt()) { ControllerContext = new ControllerContext { HttpContext = Context(actor,true) } };
-        Assert.IsType<NoContentResult>(await controller.Update(user.Id,new(false,12),default));
-        var updated = await db.Users.FindAsync(user.Id); Assert.False(updated!.IsActive); Assert.Equal(12,updated.MonthlyRequestLimit);
-        Assert.Single(await db.AdminAudits.Where(a=>a.UserId==user.Id && a.ActorId==actor).ToListAsync());
-        controller.ControllerContext.HttpContext = Context(user.Id,true);
-        Assert.IsType<ConflictObjectResult>(await controller.Update(user.Id,new(false,0),default));
+        var controller = new AdminUsersController(db, Jwt()) { ControllerContext = new ControllerContext { HttpContext = Context(actor, true) } };
+        Assert.IsType<NoContentResult>(await controller.Update(user.Id, new(false, 12, false), default));
+        var updated = await db.Users.FindAsync(user.Id); Assert.False(updated!.IsActive); Assert.Equal(12, updated.MonthlyRequestLimit);
+        Assert.Single(await db.AdminAudits.Where(a => a.UserId == user.Id && a.ActorId == actor).ToListAsync());
+        controller.ControllerContext.HttpContext = Context(user.Id, true);
+        Assert.IsType<ConflictObjectResult>(await controller.Update(user.Id, new(false, 0, false), default));
         controller.ControllerContext.HttpContext = Context(actor);
-        Assert.IsType<ForbidResult>(await controller.Update(user.Id,new(true,null),default));
+        Assert.IsType<ForbidResult>(await controller.Update(user.Id, new(true, null, false), default));
     }
     [Fact]
-    public async Task Concurrent_requests_cannot_exceed_quota() {
+    public async Task Admin_role_changes_are_persistent_audited_and_effective_on_new_tokens()
+    {
+        var user = await Seed(); var actor = Guid.NewGuid(); await using var db = Db();
+        var jwt = Jwt();
+        var controller = new AdminUsersController(db, jwt) { ControllerContext = new ControllerContext { HttpContext = Context(actor, true) } };
+        Assert.IsType<NoContentResult>(await controller.Update(user.Id, new(true, null, true), default));
+        var updated = await db.Users.FindAsync(user.Id); Assert.True(updated!.IsAdmin); Assert.True(jwt.IsAdminUser(updated));
+        var token = new JwtSecurityTokenHandler().ReadJwtToken(jwt.GenerateToken(updated));
+        Assert.Contains(token.Claims, c => c.Type == ClaimTypes.Role && c.Value == SecurityOptions.AdminRole);
+        var audit = Assert.Single(await db.AdminAudits.Where(a => a.UserId == user.Id).ToListAsync());
+        Assert.False(audit.PreviousAdmin); Assert.True(audit.Admin);
+        controller.ControllerContext.HttpContext = Context(user.Id, true);
+        Assert.IsType<ConflictObjectResult>(await controller.Update(user.Id, new(true, null, false), default));
+    }
+    [Fact]
+    public async Task Audit_feed_and_api_key_inventory_are_safe_and_actionable()
+    {
+        var actor = await Seed(); var target = await Seed(); await using var db = Db();
+        db.AdminAudits.Add(new AdminAuditEntity { ActorId = actor.Id, UserId = target.Id, PreviousActive = true, Active = false, PreviousAdmin = false, Admin = false });
+        await db.SaveChangesAsync();
+        var audits = Assert.IsType<OkObjectResult>(await new AdminAuditsController(db).List());
+        var auditJson = JsonSerializer.Serialize(audits.Value);
+        Assert.Contains(target.Id.ToString(), auditJson); Assert.Contains(actor.Id.ToString(), auditJson);
+
+        var service = new ApiKeyService(new ApiKeyRepository(db));
+        await service.CreateAsync(actor.Id, "integration");
+        var keyController = new AdminApiKeysController(db, service);
+        var listed = Assert.IsType<OkObjectResult>(await keyController.List(default));
+        var json = JsonSerializer.Serialize(listed.Value);
+        Assert.Contains("integration", json); Assert.DoesNotContain("KeyHash", json); Assert.DoesNotContain("sk_live_", json);
+        var keyId = await db.ApiKeys.Select(k => k.Id).SingleAsync();
+        Assert.IsType<NoContentResult>(await keyController.Revoke(keyId, default));
+        Assert.False((await db.ApiKeys.FindAsync(keyId))!.IsActive);
+    }
+    [Fact]
+    public async Task Concurrent_requests_cannot_exceed_quota()
+    {
         var user = await Seed(3);
-        var results = await Task.WhenAll(Enumerable.Range(0,12).Select(async _ => {
-            await using var db=Db(); var ctx=Context(user.Id);
-            await new UserQuotaMiddleware(c=>Task.CompletedTask).InvokeAsync(ctx,db);
+        var results = await Task.WhenAll(Enumerable.Range(0, 12).Select(async _ =>
+        {
+            await using var db = Db(); var ctx = Context(user.Id);
+            await new UserQuotaMiddleware(c => Task.CompletedTask).InvokeAsync(ctx, db);
             return ctx.Response.StatusCode;
         }));
-        Assert.Equal(3,results.Count(x=>x==200)); Assert.Equal(9,results.Count(x=>x==429));
-        await using var verify=Db(); Assert.Equal(3,(await verify.Users.FindAsync(user.Id))!.MonthlyRequests);
+        Assert.Equal(3, results.Count(x => x == 200)); Assert.Equal(9, results.Count(x => x == 429));
+        await using var verify = Db(); Assert.Equal(3, (await verify.Users.FindAsync(user.Id))!.MonthlyRequests);
     }
     [Fact]
-    public async Task New_month_resets_counter_and_zero_blocks() {
-        var user=await Seed(1); await using var db=Db();
-        await db.Users.Where(u=>u.Id==user.Id).ExecuteUpdateAsync(s=>s.SetProperty(u=>u.UsageMonth,202001).SetProperty(u=>u.MonthlyRequests,99));
-        var ctx=Context(user.Id); await new UserQuotaMiddleware(c=>Task.CompletedTask).InvokeAsync(ctx,db); Assert.Equal(200,ctx.Response.StatusCode);
-        var blocked=Context(user.Id); await new UserQuotaMiddleware(c=>Task.CompletedTask).InvokeAsync(blocked,db); Assert.Equal(429,blocked.Response.StatusCode);
-        await db.Users.Where(u=>u.Id==user.Id).ExecuteUpdateAsync(s=>s.SetProperty(u=>u.MonthlyRequestLimit,0));
-        var zero=Context(user.Id); await new UserQuotaMiddleware(c=>Task.CompletedTask).InvokeAsync(zero,db); Assert.Equal(429,zero.Response.StatusCode);
+    public async Task New_month_resets_counter_and_zero_blocks()
+    {
+        var user = await Seed(1); await using var db = Db();
+        await db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.UsageMonth, 202001).SetProperty(u => u.MonthlyRequests, 99));
+        var ctx = Context(user.Id); await new UserQuotaMiddleware(c => Task.CompletedTask).InvokeAsync(ctx, db); Assert.Equal(200, ctx.Response.StatusCode);
+        var blocked = Context(user.Id); await new UserQuotaMiddleware(c => Task.CompletedTask).InvokeAsync(blocked, db); Assert.Equal(429, blocked.Response.StatusCode);
+        await db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.MonthlyRequestLimit, 0));
+        var zero = Context(user.Id); await new UserQuotaMiddleware(c => Task.CompletedTask).InvokeAsync(zero, db); Assert.Equal(429, zero.Response.StatusCode);
     }
     [Fact]
-    public async Task Inactive_and_unauthenticated_tokens_never_reach_inference() {
-        var user=await Seed(active:false); await using var db=Db(); var called=false;
-        var middleware=new UserQuotaMiddleware(c=>{called=true;return Task.CompletedTask;});
-        await middleware.InvokeAsync(Context(user.Id),db); Assert.False(called);
-        var ctx=Context(user.Id);ctx.User=new ClaimsPrincipal(); await middleware.InvokeAsync(ctx,db);
-        Assert.Equal(401,ctx.Response.StatusCode);Assert.False(called);
+    public async Task Inactive_and_unauthenticated_tokens_never_reach_inference()
+    {
+        var user = await Seed(active: false); await using var db = Db(); var called = false;
+        var middleware = new UserQuotaMiddleware(c => { called = true; return Task.CompletedTask; });
+        await middleware.InvokeAsync(Context(user.Id), db); Assert.False(called);
+        var ctx = Context(user.Id); ctx.User = new ClaimsPrincipal(); await middleware.InvokeAsync(ctx, db);
+        Assert.Equal(401, ctx.Response.StatusCode); Assert.False(called);
     }
 }

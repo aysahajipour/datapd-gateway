@@ -133,7 +133,11 @@ public sealed class JwtService
                 StringComparison.OrdinalIgnoreCase));
     }
 
-    public bool IsAdminUser(UserEntity user) => IsAdminEmail(user.Email) ||
+    public bool IsAdminUser(UserEntity user) => user.IsAdmin || IsAdminEmail(user.Email) ||
+        (_configuration.GetSection("Security:AdminUserIds").Get<string[]>() ?? Array.Empty<string>())
+        .Any(id => Guid.TryParse(id, out var parsed) && parsed == user.Id);
+
+    public bool IsBootstrapAdminUser(UserEntity user) => IsAdminEmail(user.Email) ||
         (_configuration.GetSection("Security:AdminUserIds").Get<string[]>() ?? Array.Empty<string>())
         .Any(id => Guid.TryParse(id, out var parsed) && parsed == user.Id);
 }
