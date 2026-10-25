@@ -26,6 +26,9 @@ class EngineTests(unittest.TestCase):
     def test_sample_singleton(self): self.assertNotIn('sample_variance',self.run_math('statistics',values=['1'])['result'])
     def test_matrix(self): self.assertEqual(self.run_math('matrix_inverse',matrix=[['1','2'],['3','4']])['verification'],'matrix_product_identity')
     def test_singular_matrix(self): self.assertEqual(self.run_math('matrix_inverse',matrix=[['1','2'],['2','4']])['status'],'undefined')
+    def test_symbolic_inverse_preserves_determinant_restriction(self):
+        r=self.run_math('matrix_inverse',matrix=[['x','0'],['0','1']])
+        self.assertEqual(r['status'],'exact');self.assertIn('x != 0',r['restrictions'])
     def test_reject_code_and_resource_bombs(self):
         for value in ['__import__("os").system("id")','x.__class__','[x for x in (1,2)]','lambda:1','sin(x=1)','True','1/0','2**1000000','2**(2**10)','open("/etc/passwd")','x[0]','"abc"']:
             with self.subTest(value=value): self.assertEqual(self.run_math('calculate',value)['status'],'needs_clarification')

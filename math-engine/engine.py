@@ -109,7 +109,9 @@ def execute(data):
         matrix=s.Matrix([[parser.parse(v) for v in row] for row in rows])
         if op=="matrix_determinant": value=matrix.det()
         else:
-            if matrix.det()==0: return {"status":"undefined","code":"singular_matrix"}
+            determinant=s.simplify(matrix.det())
+            if determinant==0: return {"status":"undefined","code":"singular_matrix"}
+            if determinant.free_symbols: parser.denominators.append(determinant)
             value=matrix.inv();verification="matrix_product_identity" if matrix*value==s.eye(len(rows)) else "not_independently_verified"
     elif op=="statistics":
         values=data.get("values")
