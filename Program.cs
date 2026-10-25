@@ -223,6 +223,7 @@ builder.Services
     .AddConfiguredGoogleAuthentication(builder.Configuration);
 
 builder.Services.AddAuthorization();
+builder.Services.AddScoped<AdminAccessService>();
 
 builder.Services.AddEndpointsApiExplorer();
 
@@ -599,6 +600,7 @@ app.UseHttpMetrics();
 app.UseAuthentication();
 
 app.UseAuthorization();
+app.UseMiddleware<AdminPermissionsMiddleware>();
 
 app.UseMiddleware<UserQuotaMiddleware>();
 

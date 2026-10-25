@@ -39,6 +39,8 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
         var total = await query.CountAsync(cancellationToken);
         var users = await query.OrderByDescending(u => u.CreatedAt).ThenBy(u => u.Id)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
+        var ids=users.Select(u=>u.Id).ToArray();
+        var roles=await (from m in db.AdminMemberships join r in db.AdminRoles on m.RoleId equals r.Id where ids.Contains(m.UserId) select new{m.UserId,r.Id,r.Name,r.Kind}).ToDictionaryAsync(r=>r.UserId,cancellationToken);
         return Ok(new
         {
             total,
@@ -48,6 +50,9 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
             items = users.Select(u => new
             {
                 u.Id,
+                roleId=roles.GetValueOrDefault(u.Id)?.Id,
+                roleName=roles.GetValueOrDefault(u.Id)?.Name,
+                roleKind=roles.GetValueOrDefault(u.Id)?.Kind,
                 u.Name,
                 u.Email,
                 phone = u.NormalizedPhone,
