@@ -27,6 +27,7 @@ public sealed class AdminRbacTests:IAsyncLifetime
         var role=new AdminRoleEntity{Name="Support",PermissionsJson="[\"users.view\",\"users.quota\"]"};
         await using(var db=Db()){db.Users.AddRange(root,limited,target);db.AdminRoles.Add(role);db.AdminMemberships.AddRange(new(){UserId=root.Id,RoleId=Guid.Parse("11111111-1111-4111-8111-111111111111")},new(){UserId=limited.Id,RoleId=role.Id});await db.SaveChangesAsync();}
         var config=new Dictionary<string,string?>{["Jwt:Key"]="rbac-tests-only-key-12345678901234567890123456789",["ConnectionStrings:GatewayDatabase"]=postgres.GetConnectionString(),["RateLimit:Enabled"]="false",["ApiKey:Enabled"]="false",["Otp:Enabled"]="false",["Sms:Enabled"]="false"};
+        config["Jwt:Issuer"]="DataPdAI.Gateway";config["Jwt:Audience"]="DataPdAI.Gateway";
         await using var factory=new Factory(config).WithWebHostBuilder(b=>{b.UseEnvironment("Development");b.ConfigureAppConfiguration((_,c)=>c.AddInMemoryCollection(config));});
         using var client=factory.CreateClient();var jwt=new JwtService(new ConfigurationBuilder().AddInMemoryCollection(config).Build());
         var token=jwt.GenerateToken(limited);client.DefaultRequestHeaders.Authorization=new("Bearer",token);
