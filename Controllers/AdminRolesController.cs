@@ -24,6 +24,7 @@ public sealed class AdminRolesController(GatewayDbContext db,AdminAccessService 
     public Task<IActionResult> Update(Guid id,RoleRequest request)=>Save(id,request);
     private async Task<IActionResult> Save(Guid? id,RoleRequest request){
         if(string.IsNullOrWhiteSpace(request.Name)||request.Name.Trim().Length>80||request.Kind is not("Admin" or "Other")||request.Permissions is null||request.Permissions.Length==0||request.Permissions.Length>AdminAccessService.Catalog.Count||request.Permissions.Any(p=>p is null||!AdminAccessService.Catalog.ContainsKey(p)||p is "roles.manage" or "roles.assign"))return BadRequest(new{message="نام، نوع نقش یا دسترسی‌ها معتبر نیست."});
+        if((request.Permissions.Any(p=>p is "users.status" or "users.quota")&&!request.Permissions.Contains("users.view"))||(request.Permissions.Contains("keys.revoke")&&!request.Permissions.Contains("keys.view")))return BadRequest(new{message="مجوز مشاهده بخش مربوطه نیز لازم است."});
         await using var tx=await db.Database.BeginTransactionAsync();await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(72345001)");
         var actor=await accessService.Get(User);if(actor?.Kind!="SuperAdmin")return Forbid();
         var role=id.HasValue?await db.AdminRoles.FindAsync(id.Value):new AdminRoleEntity();

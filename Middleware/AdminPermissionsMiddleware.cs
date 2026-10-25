@@ -37,10 +37,11 @@ public sealed class AdminPermissionsMiddleware(RequestDelegate next)
                 if(!Guid.TryParse(path.Split('/').Last(),out var id)){context.Response.StatusCode=400;return;}
                 var user=await db.Users.AsNoTracking().FirstOrDefaultAsync(u=>u.Id==id,context.RequestAborted);
                 if(user is not null){
-                    var root=data.RootElement;
-                    bool denied=(root.TryGetProperty("isActive",out var active)&&active.GetBoolean()!=user.IsActive&&!access.Allows("users.status")) ||
-                        (root.TryGetProperty("monthlyRequestLimit",out var limit)&&(limit.ValueKind==JsonValueKind.Null?(int?)null:limit.GetInt32())!=user.MonthlyRequestLimit&&!access.Allows("users.quota")) ||
-                        (root.TryGetProperty("isAdmin",out var admin)&&admin.GetBoolean()!=user.IsAdmin);
+                    var input=data.RootElement.Deserialize<DataPdAI.Gateway.Controllers.AdminUsersController.UpdateUserRequest>(new JsonSerializerOptions{PropertyNameCaseInsensitive=true});
+                    if(input is null){context.Response.StatusCode=400;return;}
+                    bool denied=(input.IsActive.HasValue&&input.IsActive.Value!=user.IsActive&&!access.Allows("users.status")) ||
+                        (input.MonthlyRequestLimit!=user.MonthlyRequestLimit&&!access.Allows("users.quota")) ||
+                        (input.IsAdmin.HasValue&&input.IsAdmin.Value!=user.IsAdmin);
                     if(denied){context.Response.StatusCode=403;return;}
                 }
             }catch(JsonException){context.Response.StatusCode=400;return;}
@@ -48,5 +49,8 @@ public sealed class AdminPermissionsMiddleware(RequestDelegate next)
             finally{context.Request.Body.Position=0;}
         }
         await next(context);
+        if(context.Response.StatusCode is >=200 and <300 && path.StartsWith("/api/admin/api-keys") && method is "POST" or "DELETE"){
+            db.AdminSecurityAudits.Add(new(){ActorId=access.UserId,Action=method=="POST"?"key.create":"key.revoke",Target=method=="POST"?access.UserId.ToString():path.Split('/').Last(),Details=""});await db.SaveChangesAsync(context.RequestAborted);
+        }
     }
 }
