@@ -178,6 +178,38 @@ namespace DataPdAI.Gateway.Migrations
                     b.ToTable("ApiKeys", (string)null);
                 });
 
+            modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.FeatureUsageEntity", b =>
+                {
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Feature")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<double>("DurationMs")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime>("Timestamp")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("RequestId", "Feature");
+
+                    b.HasIndex("Timestamp");
+
+                    b.HasIndex("Feature", "Timestamp");
+
+                    b.ToTable("FeatureUsageEvents");
+                });
+
             modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.GpuNodeEntity", b =>
                 {
                     b.Property<Guid>("Id")
