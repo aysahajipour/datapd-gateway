@@ -30,10 +30,12 @@ public sealed class FeatureUsageTests:IAsyncLifetime
   var request=new{requestId=Guid.NewGuid(),events=new[]{new{feature="chat",outcome="success",durationMs=1000},new{feature="math",outcome="success",durationMs=0}}};
   Assert.Equal(HttpStatusCode.Unauthorized,(await client.PostAsJsonAsync("/api/telemetry/features",request)).StatusCode);
   client.DefaultRequestHeaders.Add("X-Feature-Telemetry-Key",key);client.DefaultRequestHeaders.Authorization=new("Bearer",jwt.GenerateToken(user));
+  Assert.Equal(HttpStatusCode.BadRequest,(await client.PostAsJsonAsync("/api/math/calculate",new[]{"invalid array"})).StatusCode);
   (await client.PostAsJsonAsync("/api/telemetry/features",request)).EnsureSuccessStatusCode();(await client.PostAsJsonAsync("/api/telemetry/features",request)).EnsureSuccessStatusCode();
   Assert.Equal(HttpStatusCode.BadRequest,(await client.PostAsJsonAsync("/api/telemetry/features",new{requestId=Guid.NewGuid(),events=new[]{new{feature="invented",outcome="success",durationMs=1}}})).StatusCode);
   Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync("/api/admin/usage/features")).StatusCode);
   client.DefaultRequestHeaders.Authorization=null;
+  Assert.Equal(HttpStatusCode.Unauthorized,(await client.PostAsJsonAsync("/api/math/calculate",new[]{"invalid array"})).StatusCode);
   (await client.PostAsJsonAsync("/api/telemetry/features",new{requestId=Guid.NewGuid(),events=new[]{new{feature="calculator",outcome="failed",durationMs=2000}}})).EnsureSuccessStatusCode();
   client.DefaultRequestHeaders.Authorization=new("Bearer",jwt.GenerateToken(viewer));Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync("/api/admin/usage/features")).StatusCode);
   client.DefaultRequestHeaders.Authorization=new("Bearer",jwt.GenerateToken(root));Assert.Equal(HttpStatusCode.BadRequest,(await client.GetAsync("/api/admin/usage/features?days=999")).StatusCode);
