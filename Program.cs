@@ -186,7 +186,7 @@ builder.Services
                 var idClaim = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
                 var accounts = context.HttpContext.RequestServices.GetRequiredService<GatewayDbContext>();
                 var account = Guid.TryParse(idClaim, out var accountId)
-                    ? await accounts.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == accountId && u.IsActive, context.HttpContext.RequestAborted)
+                    ? await accounts.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == accountId && u.IsActive && u.DeletedAt == null, context.HttpContext.RequestAborted)
                     : null;
                 if (account is null)
                 {

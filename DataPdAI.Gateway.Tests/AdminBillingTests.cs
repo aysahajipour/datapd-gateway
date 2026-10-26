@@ -69,6 +69,10 @@ public sealed class AdminBillingTests:IAsyncLifetime
   var customerToken=jwt.GenerateToken(customer);
   Assert.Equal(HttpStatusCode.NoContent,(await client.DeleteAsync($"/api/admin/users/{customer.Id}")).StatusCode);
   client.DefaultRequestHeaders.Authorization=new("Bearer",customerToken);Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync("/api/billing/me")).StatusCode);
+  // Even an accidental legacy IsActive toggle cannot resurrect a deleted account.
+  await using(var db=Db())await db.Users.Where(u=>u.Id==customer.Id).ExecuteUpdateAsync(s=>s.SetProperty(u=>u.IsActive,true));
+  Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync("/api/billing/me")).StatusCode);
+  await using(var db=Db())await db.Users.Where(u=>u.Id==customer.Id).ExecuteUpdateAsync(s=>s.SetProperty(u=>u.IsActive,false));
   await using(var db=Db()){var user=await db.Users.FindAsync(customer.Id);Assert.NotNull(user!.DeletedAt);Assert.False(user.IsActive);Assert.True((await db.UserSubscriptions.FindAsync(customer.Id))!.IsCancelled);Assert.Equal("Approved",(await db.SubscriptionOrders.FindAsync(id))!.Status);Assert.True(await db.AdminSecurityAudits.AnyAsync(a=>a.Action=="order.approve"&&a.Target==id.ToString()));Assert.True(await db.AdminSecurityAudits.AnyAsync(a=>a.Action=="user.delete"&&a.Target==customer.Id.ToString()));}
  }
 }

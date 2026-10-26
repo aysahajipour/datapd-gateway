@@ -107,6 +107,8 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
         if (!User.IsInRole(SecurityOptions.AdminRole)) return Forbid();
         if (!request.IsActive.HasValue || !request.IsAdmin.HasValue || request.MonthlyRequestLimit is < 0 or > 1000000)
             return BadRequest(new { message = "Invalid account settings." });
+        await using var tx=await db.Database.BeginTransactionAsync(cancellationToken);
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(72345001)",cancellationToken);
         var user = await db.Users.FindAsync(new object[] { id }, cancellationToken);
         if (user is null || user.DeletedAt!=null) return NotFound();
         if (!request.IsActive.Value && (id == actor || jwt.IsAdminUser(user)))
@@ -133,6 +135,7 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
         // flag for bootstrap accounts whose effective admin role comes from config.
         if (!jwt.IsBootstrapAdminUser(user)) user.IsAdmin = request.IsAdmin.Value;
         await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
         return NoContent();
     }
 
