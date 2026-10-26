@@ -40,6 +40,8 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
         var users = await query.OrderByDescending(u => u.CreatedAt).ThenBy(u => u.Id)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
         var ids=users.Select(u=>u.Id).ToArray();
+        var subscriptions=await db.UserSubscriptions.AsNoTracking().Where(s=>ids.Contains(s.UserId)).ToDictionaryAsync(s=>s.UserId,cancellationToken);
+        var now=DateTime.UtcNow;
         var roles=await (from m in db.AdminMemberships join r in db.AdminRoles on m.RoleId equals r.Id where ids.Contains(m.UserId) select new{m.UserId,r.Id,r.Name,r.Kind}).ToDictionaryAsync(r=>r.UserId,cancellationToken);
         return Ok(new
         {
@@ -61,6 +63,11 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
                 u.CreatedAt,
                 u.LastLogin,
                 u.MonthlyRequestLimit,
+                subscription=subscriptions.GetValueOrDefault(u.Id) is {} sub ? new {
+                    sub.PlanName, sub.ExpiresAt,
+                    status=sub.IsCancelled?"Cancelled":sub.StartsAt>now?"Scheduled":sub.ExpiresAt<=now?"Expired":"Active"
+                }:null,
+                effectiveMonthlyRequestLimit=subscriptions.GetValueOrDefault(u.Id) is {} activeSub && !activeSub.IsCancelled && activeSub.StartsAt<=now && activeSub.ExpiresAt>now ? (int?)activeSub.MonthlyRequestLimit : u.MonthlyRequestLimit,
                 monthlyRequests = u.UsageMonth == CurrentMonth ? u.MonthlyRequests : 0,
                 u.TotalRequests,
                 isAdmin = jwt.IsAdminUser(u)

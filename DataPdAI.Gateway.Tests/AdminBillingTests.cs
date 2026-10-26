@@ -54,6 +54,10 @@ public sealed class AdminBillingTests:IAsyncLifetime
   }
   Assert.Equal(HttpStatusCode.BadRequest,(await client.PutAsJsonAsync($"/api/admin/billing/orders/{id}",new{approve=true,reason="verified",paymentReference=""})).StatusCode);
   (await client.PutAsJsonAsync($"/api/admin/billing/orders/{id}",new{approve=true,reason="verified",paymentReference="ref1"})).EnsureSuccessStatusCode();
+  var listed=(await client.GetFromJsonAsync<JsonElement>("/api/admin/users?search=customer")).GetProperty("items")[0];
+  Assert.Equal("Active",listed.GetProperty("subscription").GetProperty("status").GetString());
+  Assert.Equal("پلاس",listed.GetProperty("subscription").GetProperty("planName").GetString());
+  Assert.Equal(1000,listed.GetProperty("effectiveMonthlyRequestLimit").GetInt32());
   Assert.Equal(HttpStatusCode.Conflict,(await client.PutAsJsonAsync($"/api/admin/billing/orders/{id}",new{approve=true,reason="verified",paymentReference="ref1"})).StatusCode);
   await using(var db=Db()){
    var sub=await db.UserSubscriptions.FindAsync(customer.Id);Assert.Equal("plus",sub!.PlanId);Assert.Equal(1000,sub.MonthlyRequestLimit);Assert.True(BillingController.Active(sub));Assert.False((await db.Users.FindAsync(customer.Id))!.IsAdmin);
@@ -63,6 +67,9 @@ public sealed class AdminBillingTests:IAsyncLifetime
    await new UserQuotaMiddleware(_=>Task.CompletedTask).InvokeAsync(context,db);Assert.Equal(429,context.Response.StatusCode);
   }
   var update=new{planId="pro",expiresAt=DateTimeOffset.UtcNow.AddDays(30),expectedRevision=1,reason="manual upgrade",cancel=false};
+  var expired=(await client.GetFromJsonAsync<JsonElement>("/api/admin/users?search=customer")).GetProperty("items")[0];
+  Assert.Equal("Expired",expired.GetProperty("subscription").GetProperty("status").GetString());
+  Assert.Equal(0,expired.GetProperty("effectiveMonthlyRequestLimit").GetInt32());
   (await client.PutAsJsonAsync($"/api/admin/billing/subscriptions/{customer.Id}",update)).EnsureSuccessStatusCode();
   Assert.Equal(HttpStatusCode.Conflict,(await client.PutAsJsonAsync($"/api/admin/billing/subscriptions/{customer.Id}",update)).StatusCode);
   Assert.Equal(HttpStatusCode.Conflict,(await client.DeleteAsync($"/api/admin/users/{root.Id}")).StatusCode);
