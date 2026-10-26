@@ -29,6 +29,7 @@ public sealed class AdminBillingTests:IAsyncLifetime
   var limited=new UserEntity{Id=Guid.NewGuid(),Name="viewer",IsAdmin=true};var viewRole=new AdminRoleEntity{Name="Viewer",PermissionsJson="[\"users.view\",\"subscriptions.view\"]"};
   await using(var db=Db()){db.Users.AddRange(root,customer,limited);db.AdminRoles.Add(viewRole);db.AdminMemberships.AddRange(new(){UserId=root.Id,RoleId=Guid.Parse("11111111-1111-4111-8111-111111111111")},new(){UserId=limited.Id,RoleId=viewRole.Id});await db.SaveChangesAsync();}
   var config=new Dictionary<string,string?>{["Jwt:Key"]="billing-tests-only-key-12345678901234567890123456789",["Jwt:Issuer"]="DataPdAI.Gateway",["Jwt:Audience"]="DataPdAI.Gateway",["ConnectionStrings:GatewayDatabase"]=postgres.GetConnectionString(),["RateLimit:Enabled"]="false",["ApiKey:Enabled"]="false",["Otp:Enabled"]="false",["Sms:Enabled"]="false"};
+  config["ApiKey:Enabled"]="true";
   await using var factory=new Factory(config).WithWebHostBuilder(b=>{b.UseEnvironment("Development");b.ConfigureAppConfiguration((_,c)=>c.AddInMemoryCollection(config));});
   using var client=factory.CreateClient();var jwt=new JwtService(new ConfigurationBuilder().AddInMemoryCollection(config).Build());
   var plans=await client.GetFromJsonAsync<JsonElement>("/api/billing/plans");Assert.Equal(3,plans.GetProperty("items").GetArrayLength());
@@ -44,6 +45,13 @@ public sealed class AdminBillingTests:IAsyncLifetime
   Assert.Equal(HttpStatusCode.Forbidden,(await client.PutAsJsonAsync($"/api/admin/billing/orders/{id}",new{approve=true,reason="verified",paymentReference="ref1"})).StatusCode);
   Assert.Equal(HttpStatusCode.Forbidden,(await client.DeleteAsync($"/api/admin/users/{customer.Id}")).StatusCode);
   client.DefaultRequestHeaders.Authorization=new("Bearer",jwt.GenerateToken(root));
+  await using(var db=Db()){
+   var system=await db.Users.SingleAsync(u=>u.Email=="system@gateway.local");
+   Assert.False(system.IsAdmin);
+   Assert.Equal(HttpStatusCode.NoContent,(await client.PutAsJsonAsync($"/api/admin/users/{system.Id}",new{isActive=true,isAdmin=true,monthlyRequestLimit=(int?)null})).StatusCode);
+   Assert.Equal(HttpStatusCode.Conflict,(await client.PutAsJsonAsync($"/api/admin/memberships/{system.Id}",new{roleId=(Guid?)null,expectedRoleId=(Guid?)null})).StatusCode);
+   Assert.False((await db.Users.AsNoTracking().SingleAsync(u=>u.Id==system.Id)).IsAdmin);
+  }
   Assert.Equal(HttpStatusCode.BadRequest,(await client.PutAsJsonAsync($"/api/admin/billing/orders/{id}",new{approve=true,reason="verified",paymentReference=""})).StatusCode);
   (await client.PutAsJsonAsync($"/api/admin/billing/orders/{id}",new{approve=true,reason="verified",paymentReference="ref1"})).EnsureSuccessStatusCode();
   Assert.Equal(HttpStatusCode.Conflict,(await client.PutAsJsonAsync($"/api/admin/billing/orders/{id}",new{approve=true,reason="verified",paymentReference="ref1"})).StatusCode);
