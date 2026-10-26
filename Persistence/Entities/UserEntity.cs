@@ -2,6 +2,7 @@ namespace DataPdAI.Gateway.Persistence.Entities;
 
 public sealed class UserEntity
 {
+    public DateTime? DeletedAt { get; set; }
     public int? MonthlyRequestLimit { get; set; }
     public int UsageMonth { get; set; }
     public int MonthlyRequests { get; set; }

@@ -25,9 +25,12 @@ public sealed class UserQuotaMiddleware(RequestDelegate next)
             return;
         }
         var month = AdminUsersController.CurrentMonth;
+        var now = DateTime.UtcNow;
+        var subscriptions = db.UserSubscriptions.Where(s=>s.UserId==id&&!s.IsCancelled&&s.StartsAt<=now&&s.ExpiresAt>now);
         // One database UPDATE serializes concurrent requests, including across replicas.
-        var changed = await db.Users.Where(u => u.Id == id && u.IsActive &&
-                (u.MonthlyRequestLimit == null || (u.UsageMonth == month ? u.MonthlyRequests : 0) < u.MonthlyRequestLimit))
+        var changed = await db.Users.Where(u => u.Id == id && u.IsActive && u.DeletedAt==null &&
+                ((subscriptions.Select(s=>(int?)s.MonthlyRequestLimit).FirstOrDefault() ?? u.MonthlyRequestLimit) == null ||
+                (u.UsageMonth == month ? u.MonthlyRequests : 0) < (subscriptions.Select(s=>(int?)s.MonthlyRequestLimit).FirstOrDefault() ?? u.MonthlyRequestLimit)))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(u => u.MonthlyRequests, u => u.UsageMonth == month ? u.MonthlyRequests + 1 : 1)
                 .SetProperty(u => u.UsageMonth, month)

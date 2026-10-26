@@ -25,7 +25,7 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
     {
         if (page < 1 || page > 100000 || pageSize < 1 || pageSize > 100 || search?.Length > 100)
             return BadRequest(new { message = "Invalid search or pagination." });
-        var query = db.Users.AsNoTracking();
+        var query = db.Users.AsNoTracking().Where(u=>u.DeletedAt==null);
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.Trim().ToLower();
@@ -51,8 +51,9 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
             {
                 u.Id,
                 roleId=roles.GetValueOrDefault(u.Id)?.Id,
-                roleName=roles.GetValueOrDefault(u.Id)?.Name,
-                roleKind=roles.GetValueOrDefault(u.Id)?.Kind,
+                roleName=roles.GetValueOrDefault(u.Id)?.Name ?? (jwt.IsBootstrapAdminUser(u)?"مدیر سیستمی":u.IsAdmin?"Admin":null),
+                roleKind=roles.GetValueOrDefault(u.Id)?.Kind ?? (jwt.IsBootstrapAdminUser(u)?"SuperAdmin":u.IsAdmin?"Admin":null),
+                isProtected=jwt.IsBootstrapAdminUser(u),
                 u.Name,
                 u.Email,
                 phone = u.NormalizedPhone,
@@ -85,9 +86,9 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
         var month = CurrentMonth;
         return Ok(new
         {
-            total = await db.Users.CountAsync(cancellationToken),
-            active = await db.Users.CountAsync(u => u.IsActive, cancellationToken),
-            admins = await db.Users.CountAsync(u => u.IsAdmin, cancellationToken),
+            total = await db.Users.CountAsync(u=>u.DeletedAt==null,cancellationToken),
+            active = await db.Users.CountAsync(u => u.IsActive && u.DeletedAt==null, cancellationToken),
+            admins = await db.Users.CountAsync(u => u.IsAdmin && u.DeletedAt==null, cancellationToken),
             monthlyRequests = await db.Users.Where(u => u.UsageMonth == month)
                 .SumAsync(u => (long)u.MonthlyRequests, cancellationToken),
             month
@@ -107,7 +108,7 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
         if (!request.IsActive.HasValue || !request.IsAdmin.HasValue || request.MonthlyRequestLimit is < 0 or > 1000000)
             return BadRequest(new { message = "Invalid account settings." });
         var user = await db.Users.FindAsync(new object[] { id }, cancellationToken);
-        if (user is null) return NotFound();
+        if (user is null || user.DeletedAt!=null) return NotFound();
         if (!request.IsActive.Value && (id == actor || jwt.IsAdminUser(user)))
             return Conflict(new { message = "Administrative accounts cannot be disabled here." });
         if (!request.IsAdmin.Value && id == actor)
@@ -125,10 +126,30 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
             PreviousAdmin = user.IsAdmin,
             Admin = request.IsAdmin.Value
         });
+        db.AdminSecurityAudits.Add(new(){ActorId=actor,Action="user.update",Target=id.ToString(),Details=System.Text.Json.JsonSerializer.Serialize(new{before=new{user.IsActive,user.MonthlyRequestLimit},after=new{request.IsActive,request.MonthlyRequestLimit}})});
         user.IsActive = request.IsActive.Value;
         user.MonthlyRequestLimit = request.MonthlyRequestLimit;
-        user.IsAdmin = request.IsAdmin.Value;
+        // Membership changes use the dedicated role endpoint. Preserve the stored
+        // flag for bootstrap accounts whose effective admin role comes from config.
+        if (!jwt.IsBootstrapAdminUser(user)) user.IsAdmin = request.IsAdmin.Value;
         await db.SaveChangesAsync(cancellationToken);
         return NoContent();
+    }
+
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
+    {
+        if(!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier),out var actor))return Unauthorized();
+        await using var tx=await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(72345001)",ct);
+        var user=await db.Users.FindAsync(new object[]{id},ct);
+        if(user is null||user.DeletedAt!=null)return NotFound();
+        if(id==actor||jwt.IsAdminUser(user)||await db.AdminMemberships.AnyAsync(m=>m.UserId==id,ct))return Conflict(new{message="حساب خودتان، حساب سیستمی و مدیر قابل حذف نیست؛ ابتدا نقش مدیریتی کاربر را بردارید."});
+        user.IsActive=false;user.DeletedAt=DateTime.UtcNow;
+        await db.ApiKeys.Where(k=>k.UserId==id).ExecuteUpdateAsync(s=>s.SetProperty(k=>k.IsActive,false),ct);
+        var subscription=await db.UserSubscriptions.FindAsync(new object[]{id},ct);if(subscription is not null){subscription.IsCancelled=true;subscription.Revision++;}
+        await db.SubscriptionOrders.Where(o=>o.UserId==id&&o.Status=="Pending").ExecuteUpdateAsync(s=>s.SetProperty(o=>o.Status,"Rejected").SetProperty(o=>o.ReviewedBy,actor).SetProperty(o=>o.ReviewedAt,DateTime.UtcNow),ct);
+        db.AdminSecurityAudits.Add(new(){ActorId=actor,Action="user.delete",Target=id.ToString(),Details="حذف منطقی: قطع دسترسی و نگهداری سوابق"});
+        await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return NoContent();
     }
 }
