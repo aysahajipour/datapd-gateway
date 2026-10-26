@@ -14,7 +14,7 @@ public static class GatewayAuthPaths
     /// </summary>
     public static bool SkipsApiKeyAuthentication(PathString path)
     {
-        return path.StartsWithSegments("/swagger")
+        return path.Equals("/api/telemetry/features", StringComparison.OrdinalIgnoreCase) || path.StartsWithSegments("/swagger")
                || path.StartsWithSegments("/health")
                || path.StartsWithSegments("/metrics")
                || path.StartsWithSegments("/api/auth")
@@ -51,3 +51,4 @@ public static class GatewayAuthPaths
         || path.StartsWithSegments("/metrics")
         || path.StartsWithSegments("/api/auth");
 }
+

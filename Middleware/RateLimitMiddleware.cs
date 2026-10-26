@@ -1,4 +1,4 @@
-﻿using DataPdAI.Gateway.Interfaces;
+using DataPdAI.Gateway.Interfaces;
 using DataPdAI.Gateway.Models;
 using DataPdAI.Gateway.Security;
 
@@ -21,7 +21,7 @@ public sealed class RateLimitMiddleware
         HttpContext context,
         IRateLimiter rateLimiter)
     {
-        if (GatewayAuthPaths.IsSessionIntrospection(context.Request.Path))
+        if (GatewayAuthPaths.IsSessionIntrospection(context.Request.Path) || context.Request.Path.Equals("/api/telemetry/features", StringComparison.OrdinalIgnoreCase))
         {
             await _next(context);
             return;

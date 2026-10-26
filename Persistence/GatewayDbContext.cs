@@ -1,4 +1,4 @@
-﻿using DataPdAI.Gateway.Persistence.Configurations;
+using DataPdAI.Gateway.Persistence.Configurations;
 using DataPdAI.Gateway.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -7,6 +7,7 @@ namespace DataPdAI.Gateway.Persistence;
 
 public sealed class GatewayDbContext : DbContext
 {
+    public DbSet<FeatureUsageEntity> FeatureUsageEvents => Set<FeatureUsageEntity>();
     public DbSet<SubscriptionPlanEntity> SubscriptionPlans => Set<SubscriptionPlanEntity>();
     public DbSet<UserSubscriptionEntity> UserSubscriptions => Set<UserSubscriptionEntity>();
     public DbSet<SubscriptionOrderEntity> SubscriptionOrders => Set<SubscriptionOrderEntity>();
@@ -51,6 +52,7 @@ public sealed class GatewayDbContext : DbContext
         ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<FeatureUsageEntity>(e=>{e.HasKey(x=>new{x.RequestId,x.Feature});e.Property(x=>x.Feature).HasMaxLength(40);e.Property(x=>x.Outcome).HasMaxLength(20);e.HasIndex(x=>x.Timestamp);e.HasIndex(x=>new{x.Feature,x.Timestamp});});
         modelBuilder.Entity<SubscriptionPlanEntity>(e => { e.HasKey(x=>x.Id); e.Property(x=>x.Id).HasMaxLength(40); e.Property(x=>x.Name).HasMaxLength(80); e.Property(x=>x.Revision).IsConcurrencyToken();
             e.HasData(new SubscriptionPlanEntity{Id="plus",Name="پلاس",PriceToman=290000,MonthlyRequestLimit=1000},new SubscriptionPlanEntity{Id="pro",Name="پرو",PriceToman=790000,MonthlyRequestLimit=4000},new SubscriptionPlanEntity{Id="promax",Name="پرومکس",PriceToman=1490000,MonthlyRequestLimit=10000}); });
         modelBuilder.Entity<UserSubscriptionEntity>(e => { e.HasKey(x=>x.UserId); e.HasOne<UserEntity>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict); e.Property(x=>x.PlanId).HasMaxLength(40); e.Property(x=>x.PlanName).HasMaxLength(80); e.Property(x=>x.Revision).IsConcurrencyToken(); });
@@ -82,3 +84,4 @@ public sealed class GatewayDbContext : DbContext
         modelBuilder.ApplyConfiguration(new RevokedTokenConfiguration());
     }
 }
+
