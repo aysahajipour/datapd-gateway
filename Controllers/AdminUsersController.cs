@@ -123,7 +123,7 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
             Active = request.IsActive.Value,
             PreviousLimit = user.MonthlyRequestLimit,
             Limit = request.MonthlyRequestLimit,
-            PreviousAdmin = user.IsAdmin,
+            PreviousAdmin = jwt.IsAdminUser(user),
             Admin = request.IsAdmin.Value
         });
         db.AdminSecurityAudits.Add(new(){ActorId=actor,Action="user.update",Target=id.ToString(),Details=System.Text.Json.JsonSerializer.Serialize(new{before=new{user.IsActive,user.MonthlyRequestLimit},after=new{request.IsActive,request.MonthlyRequestLimit}})});
