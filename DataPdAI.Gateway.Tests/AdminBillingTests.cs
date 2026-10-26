@@ -27,7 +27,7 @@ public sealed class AdminBillingTests:IAsyncLifetime
  {
   var root=new UserEntity{Id=Guid.NewGuid(),Name="root",IsAdmin=true};var customer=new UserEntity{Id=Guid.NewGuid(),Name="customer",MonthlyRequestLimit=0};
   var limited=new UserEntity{Id=Guid.NewGuid(),Name="viewer",IsAdmin=true};var viewRole=new AdminRoleEntity{Name="Viewer",PermissionsJson="[\"users.view\",\"subscriptions.view\"]"};
-  await using(var db=Db()){db.Users.AddRange(root,customer,limited);db.AdminRoles.Add(viewRole);db.AdminMemberships.AddRange(new(){UserId=root.Id,RoleId=Guid.Parse("11111111-1111-4111-8111-111111111111")},new(){UserId=limited.Id,RoleId=viewRole.Id});await db.SaveChangesAsync();}
+  await using(var db=Db()){db.Users.AddRange(root,customer,limited,new(){Id=Guid.NewGuid(),Name="Gateway System",Email="system@gateway.local"});db.AdminRoles.Add(viewRole);db.AdminMemberships.AddRange(new(){UserId=root.Id,RoleId=Guid.Parse("11111111-1111-4111-8111-111111111111")},new(){UserId=limited.Id,RoleId=viewRole.Id});await db.SaveChangesAsync();}
   var config=new Dictionary<string,string?>{["Jwt:Key"]="billing-tests-only-key-12345678901234567890123456789",["Jwt:Issuer"]="DataPdAI.Gateway",["Jwt:Audience"]="DataPdAI.Gateway",["ConnectionStrings:GatewayDatabase"]=postgres.GetConnectionString(),["RateLimit:Enabled"]="false",["ApiKey:Enabled"]="false",["Otp:Enabled"]="false",["Sms:Enabled"]="false"};
   config["ApiKey:Enabled"]="true";
   await using var factory=new Factory(config).WithWebHostBuilder(b=>{b.UseEnvironment("Development");b.ConfigureAppConfiguration((_,c)=>c.AddInMemoryCollection(config));});
