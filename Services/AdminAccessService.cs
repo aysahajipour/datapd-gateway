@@ -15,11 +15,12 @@ public sealed class AdminAccessService(GatewayDbContext db, JwtService jwt)
         ["users.view"]="مشاهده کاربران",["users.status"]="فعال و غیرفعال‌کردن کاربران",["users.quota"]="تغییر سهمیه کاربران",
         ["users.delete"]="حذف کاربر",["subscriptions.view"]="مشاهده اشتراک و سفارش‌ها",["subscriptions.manage"]="تغییر اشتراک و تأیید پرداخت",["plans.manage"]="ویرایش پلن‌های اشتراک",
         ["usage.view"]="مشاهده مصرف و گزارش‌ها",["services.view"]="مشاهده سلامت سرویس‌ها",
+        ["monitoring.view"]="مشاهده مانیتورینگ سخت‌افزار و سرویس‌ها",
         ["keys.view"]="مشاهده فهرست کلیدها",["keys.create"]="ایجاد کلید API",["keys.revoke"]="ابطال کلید API",
         ["audits.view"]="مشاهده تاریخچه مدیریتی",["roles.view"]="مشاهده نقش‌ها",
         ["roles.manage"]="مدیریت نقش‌ها (فقط سوپرادمین)",["roles.assign"]="تخصیص نقش (فقط سوپرادمین)"
     };
-    public static string[] DefaultPermissions => Catalog.Keys.Where(x=>x is not "roles.manage" and not "roles.assign" and not "users.delete" and not "subscriptions.manage" and not "plans.manage").ToArray();
+    public static string[] DefaultPermissions => Catalog.Keys.Where(x=>x is not "roles.manage" and not "roles.assign" and not "users.delete" and not "subscriptions.manage" and not "plans.manage" and not "monitoring.view").ToArray();
     public async Task<AdminAccess?> Get(ClaimsPrincipal principal, CancellationToken ct=default)
     {
         if(!Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier),out var id))return null;
