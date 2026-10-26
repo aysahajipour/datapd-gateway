@@ -1,0 +1,66 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Json;
+using DataPdAI.Gateway.Controllers;
+using DataPdAI.Gateway.Middleware;
+using DataPdAI.Gateway.Persistence;
+using DataPdAI.Gateway.Persistence.Entities;
+using DataPdAI.Gateway.Services;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
+using Testcontainers.PostgreSql;
+namespace DataPdAI.Gateway.Tests;
+public sealed class AdminBillingTests:IAsyncLifetime
+{
+ private readonly PostgreSqlContainer postgres=new PostgreSqlBuilder().WithImage("postgres:16-alpine").Build();
+ private GatewayDbContext Db()=>new(new DbContextOptionsBuilder<GatewayDbContext>().UseNpgsql(postgres.GetConnectionString()).Options);
+ public async Task InitializeAsync(){await postgres.StartAsync();await using var db=Db();await db.Database.MigrateAsync();}
+ public Task DisposeAsync()=>postgres.DisposeAsync().AsTask();
+ private sealed class Factory(Dictionary<string,string?> config):WebApplicationFactory<Program>{protected override IHost CreateHost(IHostBuilder b){b.ConfigureHostConfiguration(c=>c.AddInMemoryCollection(config));return base.CreateHost(b);}}
+ [Fact]
+ public async Task Purchase_review_persistence_permissions_expiry_and_deletion_are_enforced()
+ {
+  var root=new UserEntity{Id=Guid.NewGuid(),Name="root",IsAdmin=true};var customer=new UserEntity{Id=Guid.NewGuid(),Name="customer",MonthlyRequestLimit=0};
+  var limited=new UserEntity{Id=Guid.NewGuid(),Name="viewer",IsAdmin=true};var viewRole=new AdminRoleEntity{Name="Viewer",PermissionsJson="[\"users.view\",\"subscriptions.view\"]"};
+  await using(var db=Db()){db.Users.AddRange(root,customer,limited);db.AdminRoles.Add(viewRole);db.AdminMemberships.AddRange(new(){UserId=root.Id,RoleId=Guid.Parse("11111111-1111-4111-8111-111111111111")},new(){UserId=limited.Id,RoleId=viewRole.Id});await db.SaveChangesAsync();}
+  var config=new Dictionary<string,string?>{["Jwt:Key"]="billing-tests-only-key-12345678901234567890123456789",["Jwt:Issuer"]="DataPdAI.Gateway",["Jwt:Audience"]="DataPdAI.Gateway",["ConnectionStrings:GatewayDatabase"]=postgres.GetConnectionString(),["RateLimit:Enabled"]="false",["ApiKey:Enabled"]="false",["Otp:Enabled"]="false",["Sms:Enabled"]="false"};
+  await using var factory=new Factory(config).WithWebHostBuilder(b=>{b.UseEnvironment("Development");b.ConfigureAppConfiguration((_,c)=>c.AddInMemoryCollection(config));});
+  using var client=factory.CreateClient();var jwt=new JwtService(new ConfigurationBuilder().AddInMemoryCollection(config).Build());
+  var plans=await client.GetFromJsonAsync<JsonElement>("/api/billing/plans");Assert.Equal(3,plans.GetProperty("items").GetArrayLength());
+  client.DefaultRequestHeaders.Authorization=new("Bearer",jwt.GenerateToken(customer));
+  Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync("/api/admin/billing/plans")).StatusCode);
+  Assert.Equal(HttpStatusCode.Conflict,(await client.PostAsJsonAsync("/api/billing/orders",new{planId="plus",requestId=Guid.NewGuid(),planRevision=99})).StatusCode);
+  var request=new{planId="plus",requestId=Guid.NewGuid(),planRevision=1};
+  var created=await client.PostAsJsonAsync("/api/billing/orders",request);created.EnsureSuccessStatusCode();var order=await created.Content.ReadFromJsonAsync<JsonElement>();var id=order.GetProperty("id").GetGuid();
+  var retry=await client.PostAsJsonAsync("/api/billing/orders",request);Assert.Equal(id,(await retry.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid());
+  Assert.Equal(HttpStatusCode.Conflict,(await client.PostAsJsonAsync("/api/billing/orders",new{planId="pro",requestId=Guid.NewGuid(),planRevision=1})).StatusCode);
+  Assert.False((await client.GetFromJsonAsync<JsonElement>("/api/billing/me")).GetProperty("active").GetBoolean());
+  client.DefaultRequestHeaders.Authorization=new("Bearer",jwt.GenerateToken(limited));
+  Assert.Equal(HttpStatusCode.Forbidden,(await client.PutAsJsonAsync($"/api/admin/billing/orders/{id}",new{approve=true,reason="verified",paymentReference="ref1"})).StatusCode);
+  Assert.Equal(HttpStatusCode.Forbidden,(await client.DeleteAsync($"/api/admin/users/{customer.Id}")).StatusCode);
+  client.DefaultRequestHeaders.Authorization=new("Bearer",jwt.GenerateToken(root));
+  Assert.Equal(HttpStatusCode.BadRequest,(await client.PutAsJsonAsync($"/api/admin/billing/orders/{id}",new{approve=true,reason="verified",paymentReference=""})).StatusCode);
+  (await client.PutAsJsonAsync($"/api/admin/billing/orders/{id}",new{approve=true,reason="verified",paymentReference="ref1"})).EnsureSuccessStatusCode();
+  Assert.Equal(HttpStatusCode.Conflict,(await client.PutAsJsonAsync($"/api/admin/billing/orders/{id}",new{approve=true,reason="verified",paymentReference="ref1"})).StatusCode);
+  await using(var db=Db()){
+   var sub=await db.UserSubscriptions.FindAsync(customer.Id);Assert.Equal("plus",sub!.PlanId);Assert.Equal(1000,sub.MonthlyRequestLimit);Assert.True(BillingController.Active(sub));Assert.False((await db.Users.FindAsync(customer.Id))!.IsAdmin);
+   var context=new DefaultHttpContext();context.User=new(new ClaimsIdentity(new[]{new Claim(ClaimTypes.NameIdentifier,customer.Id.ToString())},"test"));context.Request.Path="/v1/chat/completions";context.Request.Headers.Authorization="Bearer a.b.c";context.Response.Body=new MemoryStream();
+   await new UserQuotaMiddleware(_=>Task.CompletedTask).InvokeAsync(context,db);Assert.Equal(200,context.Response.StatusCode);
+   sub.ExpiresAt=DateTime.UtcNow.AddSeconds(-1);await db.SaveChangesAsync();context.Response.StatusCode=200;
+   await new UserQuotaMiddleware(_=>Task.CompletedTask).InvokeAsync(context,db);Assert.Equal(429,context.Response.StatusCode);
+  }
+  var update=new{planId="pro",expiresAt=DateTimeOffset.UtcNow.AddDays(30),expectedRevision=1,reason="manual upgrade",cancel=false};
+  (await client.PutAsJsonAsync($"/api/admin/billing/subscriptions/{customer.Id}",update)).EnsureSuccessStatusCode();
+  Assert.Equal(HttpStatusCode.Conflict,(await client.PutAsJsonAsync($"/api/admin/billing/subscriptions/{customer.Id}",update)).StatusCode);
+  Assert.Equal(HttpStatusCode.Conflict,(await client.DeleteAsync($"/api/admin/users/{root.Id}")).StatusCode);
+  var customerToken=jwt.GenerateToken(customer);
+  Assert.Equal(HttpStatusCode.NoContent,(await client.DeleteAsync($"/api/admin/users/{customer.Id}")).StatusCode);
+  client.DefaultRequestHeaders.Authorization=new("Bearer",customerToken);Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync("/api/billing/me")).StatusCode);
+  await using(var db=Db()){var user=await db.Users.FindAsync(customer.Id);Assert.NotNull(user!.DeletedAt);Assert.False(user.IsActive);Assert.True((await db.UserSubscriptions.FindAsync(customer.Id))!.IsCancelled);Assert.Equal("Approved",(await db.SubscriptionOrders.FindAsync(id))!.Status);Assert.True(await db.AdminSecurityAudits.AnyAsync(a=>a.Action=="order.approve"&&a.Target==id.ToString()));Assert.True(await db.AdminSecurityAudits.AnyAsync(a=>a.Action=="user.delete"&&a.Target==customer.Id.ToString()));}
+ }
+}

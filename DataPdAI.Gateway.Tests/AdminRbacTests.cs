@@ -52,6 +52,6 @@ public sealed class AdminRbacTests:IAsyncLifetime
         Assert.Equal(HttpStatusCode.NoContent,(await client.DeleteAsync($"/api/admin/roles/{role.Id}")).StatusCode);
         client.DefaultRequestHeaders.Authorization=new("Bearer",token);
         Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync("/api/admin/access")).StatusCode);
-        await using(var db=Db())Assert.Equal(3,await db.AdminSecurityAudits.CountAsync());
+        await using(var db=Db())Assert.Equal(4,await db.AdminSecurityAudits.CountAsync());
     }
 }

@@ -417,6 +417,132 @@ namespace DataPdAI.Gateway.Migrations
                     b.ToTable("RevokedTokens", (string)null);
                 });
 
+            modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.SubscriptionOrderEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("DurationDays")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MonthlyRequestLimit")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PaymentReference")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("PlanId")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("PlanName")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<long>("PriceToman")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReviewedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.HasIndex("PaymentReference")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "RequestId")
+                        .IsUnique();
+
+                    b.ToTable("SubscriptionOrders");
+                });
+
+            modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.SubscriptionPlanEntity", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int>("DurationDays")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("MonthlyRequestLimit")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<long>("PriceToman")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("SubscriptionPlans");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = "plus",
+                            DurationDays = 30,
+                            IsActive = true,
+                            MonthlyRequestLimit = 1000,
+                            Name = "پلاس",
+                            PriceToman = 290000L,
+                            Revision = 1
+                        },
+                        new
+                        {
+                            Id = "pro",
+                            DurationDays = 30,
+                            IsActive = true,
+                            MonthlyRequestLimit = 4000,
+                            Name = "پرو",
+                            PriceToman = 790000L,
+                            Revision = 1
+                        },
+                        new
+                        {
+                            Id = "promax",
+                            DurationDays = 30,
+                            IsActive = true,
+                            MonthlyRequestLimit = 10000,
+                            Name = "پرومکس",
+                            PriceToman = 1490000L,
+                            Revision = 1
+                        });
+                });
+
             modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.UsageRecordEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -490,6 +616,9 @@ namespace DataPdAI.Gateway.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Email")
@@ -571,6 +700,42 @@ namespace DataPdAI.Gateway.Migrations
                     b.ToTable("Users", (string)null);
                 });
 
+            modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.UserSubscriptionEntity", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsCancelled")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("MonthlyRequestLimit")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PlanId")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("PlanName")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("StartsAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserSubscriptions");
+                });
+
             modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.AdminMembershipEntity", b =>
                 {
                     b.HasOne("DataPdAI.Gateway.Persistence.Entities.AdminRoleEntity", null)
@@ -635,6 +800,15 @@ namespace DataPdAI.Gateway.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.SubscriptionOrderEntity", b =>
+                {
+                    b.HasOne("DataPdAI.Gateway.Persistence.Entities.UserEntity", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.UsageRecordEntity", b =>
                 {
                     b.HasOne("DataPdAI.Gateway.Persistence.Entities.ApiKeyEntity", "ApiKey")
@@ -643,6 +817,15 @@ namespace DataPdAI.Gateway.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("ApiKey");
+                });
+
+            modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.UserSubscriptionEntity", b =>
+                {
+                    b.HasOne("DataPdAI.Gateway.Persistence.Entities.UserEntity", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.ApiKeyEntity", b =>
