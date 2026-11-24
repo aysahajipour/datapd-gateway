@@ -8,6 +8,7 @@ public sealed class UserEntity
     public int MonthlyRequests { get; set; }
     public long TotalRequests { get; set; }
     public bool IsAdmin { get; set; }
+    public Guid? SalesOwnerId { get; set; }
     public Guid Id { get; set; }
 
     /// <summary>

@@ -25,6 +25,7 @@ public sealed class SubscriptionOrderEntity
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid UserId { get; set; }
+    public Guid? SalesOwnerId { get; set; }
     public Guid RequestId { get; set; }
     public string PlanId { get; set; } = "";
     public string PlanName { get; set; } = "";

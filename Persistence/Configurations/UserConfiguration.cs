@@ -49,6 +49,10 @@ public sealed class UserConfiguration
             .IsRequired()
             .HasDefaultValue(false);
 
+        builder.HasOne<UserEntity>().WithMany().HasForeignKey(x => x.SalesOwnerId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(x => x.SalesOwnerId);
+
         builder.Property(x => x.GoogleSubjectId)
             .HasMaxLength(255);
 

@@ -490,6 +490,9 @@ namespace DataPdAI.Gateway.Migrations
                     b.Property<Guid?>("ReviewedBy")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("SalesOwnerId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -504,6 +507,8 @@ namespace DataPdAI.Gateway.Migrations
 
                     b.HasIndex("PaymentReference")
                         .IsUnique();
+
+                    b.HasIndex("SalesOwnerId");
 
                     b.HasIndex("UserId", "RequestId")
                         .IsUnique();
@@ -704,6 +709,9 @@ namespace DataPdAI.Gateway.Migrations
                     b.Property<DateTime?>("PhoneVerifiedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("SalesOwnerId")
+                        .HasColumnType("uuid");
+
                     b.Property<long>("TotalRequests")
                         .HasColumnType("bigint");
 
@@ -728,6 +736,8 @@ namespace DataPdAI.Gateway.Migrations
                     b.HasIndex("NormalizedPhone")
                         .IsUnique()
                         .HasFilter("\"NormalizedPhone\" IS NOT NULL");
+
+                    b.HasIndex("SalesOwnerId");
 
                     b.ToTable("Users", (string)null);
                 });
@@ -836,6 +846,11 @@ namespace DataPdAI.Gateway.Migrations
                 {
                     b.HasOne("DataPdAI.Gateway.Persistence.Entities.UserEntity", null)
                         .WithMany()
+                        .HasForeignKey("SalesOwnerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("DataPdAI.Gateway.Persistence.Entities.UserEntity", null)
+                        .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
@@ -849,6 +864,14 @@ namespace DataPdAI.Gateway.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("ApiKey");
+                });
+
+            modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.UserEntity", b =>
+                {
+                    b.HasOne("DataPdAI.Gateway.Persistence.Entities.UserEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SalesOwnerId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("DataPdAI.Gateway.Persistence.Entities.UserSubscriptionEntity", b =>

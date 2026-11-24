@@ -20,10 +20,11 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
     public static int CurrentMonth => DateTime.UtcNow.Year * 100 + DateTime.UtcNow.Month;
 
     [HttpGet]
-    public async Task<IActionResult> List(string? search = null, bool? active = null, bool? admin = null,
+    public async Task<IActionResult> List(string? search = null, bool? active = null, bool? admin = null, string? subscriptionStatus = null,
         int page = 1, int pageSize = 20, CancellationToken cancellationToken = default)
     {
-        if (page < 1 || page > 100000 || pageSize < 1 || pageSize > 100 || search?.Length > 100)
+        if (page < 1 || page > 100000 || pageSize < 1 || pageSize > 100 || search?.Length > 100 ||
+            subscriptionStatus is not (null or "Active" or "Expired" or "Cancelled" or "none"))
             return BadRequest(new { message = "Invalid search or pagination." });
         var query = db.Users.AsNoTracking().Where(u=>u.DeletedAt==null);
         if (!string.IsNullOrWhiteSpace(search))
@@ -36,12 +37,16 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
         }
         if (active.HasValue) query = query.Where(u => u.IsActive == active.Value);
         if (admin.HasValue) query = query.Where(u => u.IsAdmin == admin.Value);
+        var now = DateTime.UtcNow;
+        if (subscriptionStatus == "Active") query = query.Where(u => db.UserSubscriptions.Any(s => s.UserId == u.Id && !s.IsCancelled && s.StartsAt <= now && s.ExpiresAt > now));
+        if (subscriptionStatus == "Expired") query = query.Where(u => db.UserSubscriptions.Any(s => s.UserId == u.Id && !s.IsCancelled && s.ExpiresAt <= now));
+        if (subscriptionStatus == "Cancelled") query = query.Where(u => db.UserSubscriptions.Any(s => s.UserId == u.Id && s.IsCancelled));
+        if (subscriptionStatus == "none") query = query.Where(u => !db.UserSubscriptions.Any(s => s.UserId == u.Id && !s.IsCancelled && s.StartsAt <= now && s.ExpiresAt > now));
         var total = await query.CountAsync(cancellationToken);
         var users = await query.OrderByDescending(u => u.CreatedAt).ThenBy(u => u.Id)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
         var ids=users.Select(u=>u.Id).ToArray();
         var subscriptions=await db.UserSubscriptions.AsNoTracking().Where(s=>ids.Contains(s.UserId)).ToDictionaryAsync(s=>s.UserId,cancellationToken);
-        var now=DateTime.UtcNow;
         var roles=await (from m in db.AdminMemberships join r in db.AdminRoles on m.RoleId equals r.Id where ids.Contains(m.UserId) select new{m.UserId,r.Id,r.Name,r.Kind}).ToDictionaryAsync(r=>r.UserId,cancellationToken);
         return Ok(new
         {
@@ -70,6 +75,7 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
                 effectiveMonthlyRequestLimit=subscriptions.GetValueOrDefault(u.Id) is {} activeSub && !activeSub.IsCancelled && activeSub.StartsAt<=now && activeSub.ExpiresAt>now ? (int?)activeSub.MonthlyRequestLimit : u.MonthlyRequestLimit,
                 monthlyRequests = u.UsageMonth == CurrentMonth ? u.MonthlyRequests : 0,
                 u.TotalRequests,
+                u.SalesOwnerId,
                 isAdmin = jwt.IsAdminUser(u)
             })
         });
@@ -98,6 +104,7 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
             active = await db.Users.CountAsync(u => u.IsActive && u.DeletedAt==null, cancellationToken),
             admins = await db.Users.CountAsync(u => u.IsAdmin && u.DeletedAt==null, cancellationToken),
             activeSubscriptions = await db.UserSubscriptions.CountAsync(s => !s.IsCancelled && s.StartsAt <= now && s.ExpiresAt > now && db.Users.Any(u => u.Id == s.UserId && u.DeletedAt == null), cancellationToken),
+            cancelledSubscriptions = await db.UserSubscriptions.CountAsync(s => s.IsCancelled && db.Users.Any(u => u.Id == s.UserId && u.DeletedAt == null), cancellationToken),
             monthlyRequests = await db.Users.Where(u => u.DeletedAt == null && u.UsageMonth == month)
                 .SumAsync(u => (long)u.MonthlyRequests, cancellationToken),
             month

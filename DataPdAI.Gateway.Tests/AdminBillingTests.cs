@@ -9,6 +9,7 @@ using DataPdAI.Gateway.Persistence.Entities;
 using DataPdAI.Gateway.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -21,6 +22,32 @@ public sealed class AdminBillingTests:IAsyncLifetime
  private GatewayDbContext Db()=>new(new DbContextOptionsBuilder<GatewayDbContext>().UseNpgsql(postgres.GetConnectionString()).Options);
  public async Task InitializeAsync(){await postgres.StartAsync();await using var db=Db();await db.Database.MigrateAsync();}
  public Task DisposeAsync()=>postgres.DisposeAsync().AsTask();
+ [Fact]
+ public async Task Sales_assignment_is_audited_and_new_orders_keep_the_assigned_owner()
+ {
+  var actor=Guid.NewGuid();var rep=new UserEntity{Id=Guid.NewGuid(),Name="کارشناس فروش"};var customer=new UserEntity{Id=Guid.NewGuid(),Name="مشتری"};
+  await using(var seed=Db()){
+   var role=new AdminRoleEntity{Name="کارشناس فروش",Kind="Other",PermissionsJson="[\"users.view\",\"subscriptions.view\"]"};
+   seed.Users.AddRange(rep,customer);seed.AdminRoles.Add(role);seed.AdminMemberships.Add(new(){UserId=rep.Id,RoleId=role.Id});await seed.SaveChangesAsync();
+  }
+  await using var db=Db();
+  var sales=new AdminSalesController(db){ControllerContext=new ControllerContext{HttpContext=new DefaultHttpContext{User=new(new ClaimsIdentity(new[]{new Claim(ClaimTypes.NameIdentifier,actor.ToString())},"test"))}}};
+  Assert.IsType<NoContentResult>(await sales.Assign(customer.Id,new(rep.Id,null),default));
+  Assert.IsType<ConflictObjectResult>(await sales.Assign(customer.Id,new(null,null),default));
+  Assert.Equal(rep.Id,(await db.Users.FindAsync(customer.Id))!.SalesOwnerId);
+  Assert.True(await db.AdminSecurityAudits.AnyAsync(a=>a.Action=="sales.assign"&&a.Target==customer.Id.ToString()));
+  var billing=new BillingController(db){ControllerContext=new ControllerContext{HttpContext=new DefaultHttpContext{User=new(new ClaimsIdentity(new[]{new Claim(ClaimTypes.NameIdentifier,customer.Id.ToString())},"test"))}}};
+  Assert.IsType<OkObjectResult>(await billing.Order(new("plus",Guid.NewGuid(),1)));
+  var order=await db.SubscriptionOrders.SingleAsync(o=>o.UserId==customer.Id);
+  Assert.Equal(rep.Id,order.SalesOwnerId);
+  order.Status="Approved";await db.SaveChangesAsync();
+  var report=Assert.IsType<OkObjectResult>(await sales.Report(default));
+  using var json=JsonDocument.Parse(JsonSerializer.Serialize(report.Value));
+  var person=Assert.Single(json.RootElement.GetProperty("people").EnumerateArray());
+  Assert.Equal(1,person.GetProperty("assignedCustomers").GetInt32());
+  Assert.Equal(1,person.GetProperty("approvedOrders").GetInt32());
+  Assert.Equal(290000,person.GetProperty("approvedRevenueToman").GetInt64());
+ }
  private sealed class Factory(Dictionary<string,string?> config):WebApplicationFactory<Program>{protected override IHost CreateHost(IHostBuilder b){b.ConfigureHostConfiguration(c=>c.AddInMemoryCollection(config));return base.CreateHost(b);}}
  [Fact]
  public async Task Purchase_review_persistence_permissions_expiry_and_deletion_are_enforced()
@@ -42,6 +69,8 @@ public sealed class AdminBillingTests:IAsyncLifetime
   Assert.Equal(HttpStatusCode.Conflict,(await client.PostAsJsonAsync("/api/billing/orders",new{planId="pro",requestId=Guid.NewGuid(),planRevision=1})).StatusCode);
   Assert.False((await client.GetFromJsonAsync<JsonElement>("/api/billing/me")).GetProperty("active").GetBoolean());
   client.DefaultRequestHeaders.Authorization=new("Bearer",jwt.GenerateToken(limited));
+  Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/admin/sales/report")).StatusCode);
+  Assert.Equal(HttpStatusCode.Forbidden,(await client.PutAsJsonAsync($"/api/admin/sales/assign/{customer.Id}",new{ownerId=limited.Id,expectedOwnerId=(Guid?)null})).StatusCode);
   Assert.Equal(HttpStatusCode.Forbidden,(await client.PutAsJsonAsync($"/api/admin/billing/orders/{id}",new{approve=true,reason="verified",paymentReference="ref1"})).StatusCode);
   Assert.Equal(HttpStatusCode.Forbidden,(await client.DeleteAsync($"/api/admin/users/{customer.Id}")).StatusCode);
   client.DefaultRequestHeaders.Authorization=new("Bearer",jwt.GenerateToken(root));

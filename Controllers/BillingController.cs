@@ -32,7 +32,7 @@ public sealed class BillingController(GatewayDbContext db):ControllerBase
         var plan=await db.SubscriptionPlans.SingleOrDefaultAsync(p=>p.Id==request.PlanId&&p.IsActive);if(plan is null)return BadRequest(new{message="این پلن در دسترس نیست."});
         if(plan.Revision!=request.PlanRevision)return Conflict(new{message="مشخصات پلن تغییر کرده است؛ صفحه را تازه کنید."});
         if(await db.SubscriptionOrders.AnyAsync(o=>o.UserId==id&&o.Status=="Pending"))return Conflict(new{message="یک درخواست خرید در انتظار بررسی دارید."});
-        var order=new SubscriptionOrderEntity{UserId=id,RequestId=request.RequestId,PlanId=plan.Id,PlanName=plan.Name,PriceToman=plan.PriceToman,DurationDays=plan.DurationDays,MonthlyRequestLimit=plan.MonthlyRequestLimit};
+        var order=new SubscriptionOrderEntity{UserId=id,SalesOwnerId=user.SalesOwnerId,RequestId=request.RequestId,PlanId=plan.Id,PlanName=plan.Name,PriceToman=plan.PriceToman,DurationDays=plan.DurationDays,MonthlyRequestLimit=plan.MonthlyRequestLimit};
         db.SubscriptionOrders.Add(order);await db.SaveChangesAsync();await tx.CommitAsync();return Ok(order);
     }
 }
