@@ -138,6 +138,27 @@ public sealed class AdminPanelTests : IAsyncLifetime
         Assert.Equal(2002, json.RootElement.GetProperty("monthlyRequests").GetInt64());
     }
     [Fact]
+    public async Task Alert_follow_up_requires_an_active_manager_and_is_persisted()
+    {
+        var actor = await Seed();
+        await using var db = Db();
+        await db.Users.Where(u => u.Id == actor.Id).ExecuteUpdateAsync(set => set.SetProperty(u => u.IsAdmin, true));
+        var alertId = new string('a', 64);
+        var controller = new AdminAlertsController(db)
+        {
+            ControllerContext = new ControllerContext { HttpContext = Context(actor.Id, true) }
+        };
+        Assert.IsType<BadRequestObjectResult>(await controller.Update("invalid", new("resolved", "done", actor.Id), default));
+        Assert.IsType<BadRequestObjectResult>(await controller.Update(alertId, new("resolved", "", actor.Id), default));
+        Assert.IsType<NoContentResult>(await controller.Update(alertId, new("investigating", "در حال بررسی", actor.Id), default));
+        var state = Assert.IsType<OkObjectResult>(await controller.State(alertId, default));
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(state.Value));
+        var current = json.RootElement.GetProperty("states").GetProperty(alertId);
+        Assert.Equal("investigating", current.GetProperty("status").GetString());
+        Assert.Equal("در حال بررسی", current.GetProperty("note").GetString());
+        Assert.True(await db.AdminSecurityAudits.AnyAsync(a => a.Action == "alert.update" && a.Target == alertId));
+    }
+    [Fact]
     public async Task Search_never_exposes_passwords_and_rejects_invalid_pages()
     {
         var user = await Seed(); await using var db = Db();
