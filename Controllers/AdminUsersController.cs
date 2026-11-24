@@ -91,12 +91,14 @@ public sealed class AdminUsersController(GatewayDbContext db, JwtService jwt) : 
     public async Task<IActionResult> Summary(CancellationToken cancellationToken)
     {
         var month = CurrentMonth;
+        var now = DateTime.UtcNow;
         return Ok(new
         {
             total = await db.Users.CountAsync(u=>u.DeletedAt==null,cancellationToken),
             active = await db.Users.CountAsync(u => u.IsActive && u.DeletedAt==null, cancellationToken),
             admins = await db.Users.CountAsync(u => u.IsAdmin && u.DeletedAt==null, cancellationToken),
-            monthlyRequests = await db.Users.Where(u => u.UsageMonth == month)
+            activeSubscriptions = await db.UserSubscriptions.CountAsync(s => !s.IsCancelled && s.StartsAt <= now && s.ExpiresAt > now && db.Users.Any(u => u.Id == s.UserId && u.DeletedAt == null), cancellationToken),
+            monthlyRequests = await db.Users.Where(u => u.DeletedAt == null && u.UsageMonth == month)
                 .SumAsync(u => (long)u.MonthlyRequests, cancellationToken),
             month
         });

@@ -42,6 +42,11 @@ public sealed class AdminBillingController(GatewayDbContext db):ControllerBase
 {
     private Guid Actor=>Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
     private void Audit(string action,string target,object details)=>db.AdminSecurityAudits.Add(new(){ActorId=Actor,Action=action,Target=target,Details=JsonSerializer.Serialize(details)});
+    [HttpGet("summary")]
+    public async Task<IActionResult> Summary(CancellationToken cancellationToken) => Ok(new
+    {
+        pendingOrders = await db.SubscriptionOrders.CountAsync(o => o.Status == "Pending", cancellationToken)
+    });
     [HttpGet("plans")]
     public async Task<IActionResult> Plans()=>Ok(new{items=await db.SubscriptionPlans.AsNoTracking().OrderBy(p=>p.PriceToman).ToListAsync()});
     public sealed record PlanRequest(string Name,long PriceToman,int DurationDays,int MonthlyRequestLimit,bool IsActive,int Revision);

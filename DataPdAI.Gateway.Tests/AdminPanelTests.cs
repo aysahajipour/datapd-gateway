@@ -109,6 +109,35 @@ public sealed class AdminPanelTests : IAsyncLifetime
         Assert.Equal(SecurityOptions.AdminRole, attribute.Roles);
     }
     [Fact]
+    public async Task Summary_counts_all_records_beyond_dashboard_page_limit()
+    {
+        await using var db = Db();
+        var users = Enumerable.Range(0, 1001).Select(i => new UserEntity
+        {
+            Id = Guid.NewGuid(), Name = $"summary-{i}", IsActive = true,
+            UsageMonth = AdminUsersController.CurrentMonth, MonthlyRequests = 2
+        }).ToArray();
+        db.Users.AddRange(users);
+        db.UserSubscriptions.Add(new UserSubscriptionEntity
+        {
+            UserId = users[0].Id, PlanId = "plus", PlanName = "Plus",
+            StartsAt = DateTime.UtcNow.AddDays(-1), ExpiresAt = DateTime.UtcNow.AddDays(1)
+        });
+        db.SubscriptionOrders.Add(new SubscriptionOrderEntity
+        {
+            UserId = users[0].Id, RequestId = Guid.NewGuid(), PlanId = "plus", PlanName = "Plus"
+        });
+        await db.SaveChangesAsync();
+        var result = Assert.IsType<OkObjectResult>(await new AdminUsersController(db, Jwt()).Summary(default));
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(result.Value));
+        Assert.Equal(1001, json.RootElement.GetProperty("total").GetInt32());
+        Assert.Equal(1, json.RootElement.GetProperty("activeSubscriptions").GetInt32());
+        var billing = Assert.IsType<OkObjectResult>(await new AdminBillingController(db).Summary(default));
+        using var billingJson = JsonDocument.Parse(JsonSerializer.Serialize(billing.Value));
+        Assert.Equal(1, billingJson.RootElement.GetProperty("pendingOrders").GetInt32());
+        Assert.Equal(2002, json.RootElement.GetProperty("monthlyRequests").GetInt64());
+    }
+    [Fact]
     public async Task Search_never_exposes_passwords_and_rejects_invalid_pages()
     {
         var user = await Seed(); await using var db = Db();
