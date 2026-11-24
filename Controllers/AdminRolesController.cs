@@ -15,7 +15,7 @@ public sealed class AdminRolesController(GatewayDbContext db,AdminAccessService 
     public async Task<IActionResult> List(){
         var roles=await db.AdminRoles.AsNoTracking().OrderBy(r=>r.Name).ToListAsync();
         var counts=await db.AdminMemberships.GroupBy(m=>m.RoleId).Select(g=>new{Id=g.Key,Count=g.Count()}).ToDictionaryAsync(g=>g.Id,g=>g.Count);
-        return Ok(new{catalog=AdminAccessService.Catalog.Select(p=>new{key=p.Key,label=p.Value,superOnly=p.Key is "roles.manage" or "roles.assign" or "sales.manage"}),items=roles.Select(r=>new{r.Id,r.Name,r.Kind,r.Revision,permissions=JsonSerializer.Deserialize<string[]>(r.PermissionsJson),members=counts.GetValueOrDefault(r.Id)})});
+        return Ok(new{catalog=AdminAccessService.Catalog.Select(p=>new{key=p.Key,label=p.Value,superOnly=p.Key is "roles.manage" or "roles.assign" or "sales.manage" or "reports.view"}),items=roles.Select(r=>new{r.Id,r.Name,r.Kind,r.Revision,permissions=JsonSerializer.Deserialize<string[]>(r.PermissionsJson),members=counts.GetValueOrDefault(r.Id)})});
     }
     public sealed record RoleRequest(string Name,string Kind,string[] Permissions,int Revision);
     [HttpPost("roles")]
@@ -23,7 +23,7 @@ public sealed class AdminRolesController(GatewayDbContext db,AdminAccessService 
     [HttpPut("roles/{id:guid}")]
     public Task<IActionResult> Update(Guid id,RoleRequest request)=>Save(id,request);
     private async Task<IActionResult> Save(Guid? id,RoleRequest request){
-        if(string.IsNullOrWhiteSpace(request.Name)||request.Name.Trim().Length>80||request.Kind is not("Admin" or "Other")||request.Permissions is null||request.Permissions.Length==0||request.Permissions.Length>AdminAccessService.Catalog.Count||request.Permissions.Any(p=>p is null||!AdminAccessService.Catalog.ContainsKey(p)||p is "roles.manage" or "roles.assign" or "sales.manage"))return BadRequest(new{message="نام، نوع نقش یا دسترسی‌ها معتبر نیست."});
+        if(string.IsNullOrWhiteSpace(request.Name)||request.Name.Trim().Length>80||request.Kind is not("Admin" or "Other")||request.Permissions is null||request.Permissions.Length==0||request.Permissions.Length>AdminAccessService.Catalog.Count||request.Permissions.Any(p=>p is null||!AdminAccessService.Catalog.ContainsKey(p)||p is "roles.manage" or "roles.assign" or "sales.manage" or "reports.view"))return BadRequest(new{message="نام، نوع نقش یا دسترسی‌ها معتبر نیست."});
         if((request.Permissions.Any(p=>p is "users.status" or "users.quota" or "users.delete")&&!request.Permissions.Contains("users.view"))||(request.Permissions.Contains("keys.revoke")&&!request.Permissions.Contains("keys.view"))||(request.Permissions.Any(p=>p is "subscriptions.manage" or "plans.manage")&&!request.Permissions.Contains("subscriptions.view"))||(request.Permissions.Contains("monitoring.manage")&&!request.Permissions.Contains("monitoring.view")))return BadRequest(new{message="مجوز مشاهده بخش مربوطه نیز لازم است."});
         await using var tx=await db.Database.BeginTransactionAsync();await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(72345001)");
         var actor=await accessService.Get(User);if(actor?.Kind!="SuperAdmin")return Forbid();

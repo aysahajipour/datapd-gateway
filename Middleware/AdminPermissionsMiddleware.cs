@@ -20,6 +20,7 @@ public sealed class AdminPermissionsMiddleware(RequestDelegate next)
             _ when path.StartsWith("/api/admin/memberships/")=>"roles.assign",
             "/api/admin/security-audits"=>"audits.view",
             _ when path.StartsWith("/api/admin/alerts/")=>method=="GET"?"monitoring.view":"monitoring.manage",
+            _ when path.StartsWith("/api/admin/reports/")=>"reports.view",
             _ when path.StartsWith("/api/admin/sales/")=>method=="GET"?"subscriptions.view":"sales.manage",
             _ when path.StartsWith("/api/admin/billing/plans")=>method=="GET"?"subscriptions.view":"plans.manage",
             _ when path.StartsWith("/api/admin/billing/")=>method=="GET"?"subscriptions.view":"subscriptions.manage",
@@ -32,7 +33,7 @@ public sealed class AdminPermissionsMiddleware(RequestDelegate next)
             _ when path.StartsWith("/api/admin/api-keys")=>method=="GET"?"keys.view":method=="POST"?"keys.create":method=="DELETE"?"keys.revoke":null,
             _=>null
         };
-        if(permission is null || (permission!="access"&&!access.Allows(permission)) || (permission is "roles.manage" or "roles.assign" or "sales.manage" && access.Kind!="SuperAdmin")){context.Response.StatusCode=403;return;}
+        if(permission is null || (permission!="access"&&!access.Allows(permission)) || (permission is "roles.manage" or "roles.assign" or "sales.manage" or "reports.view" && access.Kind!="SuperAdmin")){context.Response.StatusCode=403;return;}
         if(path=="/api/admin/sales/report"&&!access.Allows("users.view")){context.Response.StatusCode=403;return;}
         if(method=="PUT"&&path.StartsWith("/api/admin/users/"))
         {

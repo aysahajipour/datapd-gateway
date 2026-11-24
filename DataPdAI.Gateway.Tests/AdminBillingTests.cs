@@ -69,6 +69,7 @@ public sealed class AdminBillingTests:IAsyncLifetime
   Assert.Equal(HttpStatusCode.Conflict,(await client.PostAsJsonAsync("/api/billing/orders",new{planId="pro",requestId=Guid.NewGuid(),planRevision=1})).StatusCode);
   Assert.False((await client.GetFromJsonAsync<JsonElement>("/api/billing/me")).GetProperty("active").GetBoolean());
   client.DefaultRequestHeaders.Authorization=new("Bearer",jwt.GenerateToken(limited));
+  Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync("/api/admin/reports/summary?days=30")).StatusCode);
   Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/admin/sales/report")).StatusCode);
   Assert.Equal(HttpStatusCode.Forbidden,(await client.PutAsJsonAsync($"/api/admin/sales/assign/{customer.Id}",new{ownerId=limited.Id,expectedOwnerId=(Guid?)null})).StatusCode);
   Assert.Equal(HttpStatusCode.Forbidden,(await client.PutAsJsonAsync($"/api/admin/billing/orders/{id}",new{approve=true,reason="verified",paymentReference="ref1"})).StatusCode);

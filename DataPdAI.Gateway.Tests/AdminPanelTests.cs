@@ -159,6 +159,29 @@ public sealed class AdminPanelTests : IAsyncLifetime
         Assert.True(await db.AdminSecurityAudits.AnyAsync(a => a.Action == "alert.update" && a.Target == alertId));
     }
     [Fact]
+    public async Task Executive_reports_use_database_totals_and_escape_spreadsheet_formulas()
+    {
+        await using var db = Db();
+        var user = new UserEntity { Id = Guid.NewGuid(), Name = "=HYPERLINK(\"https://invalid.test\")" };
+        db.Users.Add(user);
+        db.SubscriptionOrders.Add(new SubscriptionOrderEntity { UserId = user.Id, RequestId = Guid.NewGuid(),
+            PlanId = "plus", PlanName = "Plus", PriceToman = 290000, Status = "Approved", ReviewedAt = DateTime.UtcNow });
+        db.FeatureUsageEvents.Add(new FeatureUsageEntity { RequestId = Guid.NewGuid(), Feature = "chat",
+            Outcome = "success", Timestamp = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+        var reports = new AdminReportsController(db);
+        var summary = Assert.IsType<OkObjectResult>(await reports.Summary(30));
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(summary.Value));
+        Assert.Equal(1, json.RootElement.GetProperty("registrations").GetInt32());
+        Assert.Equal(290000, json.RootElement.GetProperty("approvedRevenueToman").GetInt64());
+        Assert.Equal(1, json.RootElement.GetProperty("primaryRequests").GetInt32());
+        var csv = Assert.IsType<FileContentResult>(await reports.UsersCsv(30));
+        var body = System.Text.Encoding.UTF8.GetString(csv.FileContents);
+        Assert.StartsWith("\uFEFF", body);
+        Assert.Contains("'=HYPERLINK", body);
+        Assert.IsType<BadRequestObjectResult>(await reports.Summary(2));
+    }
+    [Fact]
     public async Task Search_never_exposes_passwords_and_rejects_invalid_pages()
     {
         var user = await Seed(); await using var db = Db();
